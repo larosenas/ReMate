@@ -71,7 +71,7 @@ def test_responses_api_recibe_solo_extraccion(config, monkeypatch):
 
 
 def test_error_de_api_se_reintenta_una_vez(config, monkeypatch):
-    error = APITimeoutError(request=SimpleNamespace(method="POST", url="https://api.openai.com"))
+    error = APITimeoutError(request=httpx2.Request("POST", "https://api.openai.com/v1/responses"))
     intentos = 0
 
     def crear(**_kwargs):
