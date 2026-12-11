@@ -281,6 +281,11 @@ def datos(app, cliente):
     return ids
 
 
+def sin_ids(lineas):
+    """Las líneas sin su `id` (ADR 0017), que cambia al guardar la oferta."""
+    return [{k: v for k, v in li.items() if k != "id"} for li in lineas]
+
+
 def url(datos, final=""):
     return f"/api/necesidades/{datos['necesidad']}/ofertas{final}"
 
@@ -387,7 +392,7 @@ def test_corregir_y_revisar(cliente, datos):
     assert corregida["importe_sin_iva"] == "100.00"
     # El plazo se cuenta desde el envío del correo (22/10/2026), no desde hoy.
     assert corregida["fecha_entrega_estimada"] == "2026-11-19"
-    assert corregida["lineas"] == [
+    assert sin_ids(corregida["lineas"]) == [
         {
             "descripcion": "Rodamiento 6204-2RS",
             "cantidad": "2.5",
@@ -395,6 +400,7 @@ def test_corregir_y_revisar(cliente, datos):
             "fecha_entrega": None,
             "plazo_entrega_texto": None,
             "fecha_calculada": False,
+            "pieza": None,
         }
     ]
     assert corregida["revisada"] is True
@@ -600,7 +606,7 @@ def test_la_ia_rellena_la_oferta_al_analizarla(cliente, datos, ia_simulada, app)
     oferta = leida(
         cliente,
         datos,
-        adjuntos=[(io.BytesIO(b"%PDF oferta"), "oferta.pdf")],
+        adjuntos=[(io.BytesIO(b"%PDF-1.7 oferta"), "oferta.pdf")],
         tipos_adjunto=["pdf"],
     )
     # La IA recibe lo que pidió el cliente (para elegir la opción y avisar de lo que no se oferta),
@@ -622,7 +628,7 @@ def test_la_ia_rellena_la_oferta_al_analizarla(cliente, datos, ia_simulada, app)
     assert oferta["fecha_entrega_estimada"] == "2026-11-19"
     assert oferta["condiciones_pago"] == "Transferencia a 30 días"
     assert oferta["otros"] == "Portes incluidos"
-    assert oferta["lineas"] == [
+    assert sin_ids(oferta["lineas"]) == [
         {
             "descripcion": "Rodamiento 6204-2RS",
             "cantidad": "4",
@@ -630,12 +636,13 @@ def test_la_ia_rellena_la_oferta_al_analizarla(cliente, datos, ia_simulada, app)
             "fecha_entrega": None,
             "plazo_entrega_texto": None,
             "fecha_calculada": False,
+            "pieza": None,
         }
     ]
     assert oferta["revisada"] is False
     assert oferta["sin_analizar"] is False
     assert "La IA avisa: La oferta es válida 30 días." in oferta["avisos"]
-    assert any("1 línea(s)" in a for a in oferta["avisos"])
+    assert any("no se han guardado: «Portes»." in a for a in oferta["avisos"])
     # Mismo dominio que el proveedor: no se avisa de que pueda ser de otro.
     assert not any("comprueba que es de" in a for a in oferta["avisos"])
     with app.extensions["remate.sesiones"]() as s:
@@ -1671,7 +1678,10 @@ def test_una_semana_de_calendario_es_una_fecha_fija(monkeypatch):
     # Al proveedor se le repite lo que dijo.
     oferta.datos_ia = None
     necesidad = SimpleNamespace(
-        codigo="2026102201", titulo="Útil", peticionario=SimpleNamespace(nombre_completo="Ana")
+        codigo="2026102201",
+        titulo="Útil",
+        peticionario=SimpleNamespace(nombre_completo="Ana"),
+        origen=None,
     )
     cuerpo = servicio_adjudicacion.cuerpo_adjudicacion(necesidad, oferta, "1 útil")
     assert "Plazo de entrega según su oferta: KW 50." in cuerpo
@@ -1683,6 +1693,38 @@ def _con_avisos(respuesta):
     oferta, de_la_lectura = _leida(respuesta)
     oferta.moneda, oferta.revisada, oferta.datos_ia = "EUR", False, {"respuesta": respuesta}
     return oferta, [*de_la_lectura, *ofertas_servicio.avisos(oferta)]
+
+
+def test_el_aviso_de_una_linea_descartada_dice_cual(monkeypatch):
+    """Antes, «La IA ha leído 1 línea(s)…» no decía cuál se había quedado fuera."""
+    lineas = [
+        PLAZOS_POR_LINEA["lineas"][1],
+        {"descripcion": "Tornillo M8", "cantidad": 4, "precio_unitario": None},
+        {"descripcion": "", "cantidad": 1, "precio_unitario": 5},
+    ]
+    oferta, avisos = _con_avisos({**PLAZOS_POR_LINEA, "lineas": lineas})
+    assert [li.descripcion for li in oferta.lineas] == ["Inserto nivel 2"]
+    assert (
+        "La IA ha leído líneas sin descripción, cantidad o precio y no se han guardado: "
+        "«Tornillo M8» y una sin descripción. Añádelas a mano si hacen falta."
+    ) in avisos
+
+
+def test_los_avisos_de_la_ia_sin_nombres_internos_de_campos():
+    """Antes enseñaba nombres internos como `importe_sin_iva`."""
+    respuesta = {
+        **PLAZOS_POR_LINEA,
+        "avisos": [
+            "importe_sin_iva es null porque la oferta solo da precio_unitario.",
+            "Revisa condiciones_pago y plazo_entrega.",
+        ],
+    }
+    _, avisos = _con_avisos(respuesta)
+    assert (
+        "La IA avisa: importe sin IVA no tiene valor porque la oferta solo da precio unitario."
+        in avisos
+    )
+    assert "La IA avisa: Revisa condiciones de pago y plazo de entrega." in avisos
 
 
 @pytest.mark.parametrize(
@@ -1898,7 +1940,10 @@ def _oferta_de_diciembre(fecha=date(2026, 12, 25)):
 def test_al_proveedor_se_le_repite_el_mes_y_la_fecha_no_se_mueve():
     oferta = _oferta_de_diciembre()
     necesidad = SimpleNamespace(
-        codigo="2026102201", titulo="Útil", peticionario=SimpleNamespace(nombre_completo="Ana")
+        codigo="2026102201",
+        titulo="Útil",
+        peticionario=SimpleNamespace(nombre_completo="Ana"),
+        origen=None,
     )
     cuerpo = servicio_adjudicacion.cuerpo_adjudicacion(necesidad, oferta, "1 útil")
     assert "Plazo de entrega según su oferta: diciembre de 2026." in cuerpo
@@ -1913,7 +1958,10 @@ def test_al_proveedor_se_le_repite_el_mes_y_la_fecha_no_se_mueve():
 def test_con_otra_fecha_se_le_dice_la_fecha():
     oferta = _oferta_de_diciembre(date(2026, 12, 18))
     necesidad = SimpleNamespace(
-        codigo="2026102201", titulo="Útil", peticionario=SimpleNamespace(nombre_completo="Ana")
+        codigo="2026102201",
+        titulo="Útil",
+        peticionario=SimpleNamespace(nombre_completo="Ana"),
+        origen=None,
     )
     cuerpo = servicio_adjudicacion.cuerpo_adjudicacion(necesidad, oferta, "1 útil")
     assert "Fecha de entrega según su oferta: 18/12/2026." in cuerpo
@@ -1994,12 +2042,99 @@ def test_una_oferta_sin_analizar_no_pide_nada(cliente, datos):
 def test_lo_que_falta_en_una_oferta_leida(cliente, datos, ia_simulada):
     ia_simulada["respuesta"] = INCOMPLETA
     oferta = leida(cliente, datos)
-    respondidas = {"Incoterm / condiciones de entrega", "Utillaje"}
+    # Con una sola oferta, ninguna condición: solo se piden las que menciona otra (ADR 0020).
     assert oferta["datos_que_faltan"] == [
         "Las condiciones de pago",
         "El desglose por partidas (cantidad y precio unitario de cada una)",
-        *[n for n in NOMBRES_CONDICIONES if n not in respondidas],
     ]
+
+
+def test_solo_se_piden_las_condiciones_que_menciona_otra_oferta(cliente, datos, ia_simulada):
+    """ADR 0020: antes se pedían las nueve que no decía la oferta,
+    aunque ninguna otra las dijera."""
+    ia_simulada["respuesta"] = INCOMPLETA
+    acme = leida(cliente, datos)
+    ia_simulada["respuesta"] = {
+        **CON_CONDICIONES,
+        "otras_condiciones": [{"nombre": "Garantía", "estado": "especificado", "texto": "1 año"}],
+    }
+    leida(cliente, datos, correo=eml(remitente="ofertas@zeta.test"))
+    faltan = cliente.get(url(datos)).json
+    acme = next(o for o in faltan if o["id"] == acme["id"])
+    assert acme["datos_que_faltan"][2:] == [
+        "Transporte",
+        "Validez de la oferta",
+        "Garantía",
+    ]
+
+
+# --- ADR 0020: condiciones que detecta la IA, además de las nueve -----------------------------
+
+
+def test_la_ia_detecta_condiciones_nuevas(cliente, datos, ia_simulada):
+    ia_simulada["respuesta"] = {
+        **CON_CONDICIONES,
+        "otras_condiciones": [
+            {"nombre": "Garantía", "estado": "especificado", "texto": "12 meses"},
+            {"nombre": "Certificado 3.1", "estado": "incluido", "texto": None},
+            {"nombre": "Montaje", "estado": "no_especificado", "texto": None},
+        ],
+    }
+    oferta = leida(cliente, datos)
+    nuevas = [c for c in oferta["condiciones"] if not c["fija"]]
+    assert nuevas == [
+        {
+            "clave": "certificado_3_1",
+            "nombre": "Certificado 3.1",
+            "estado": "incluido",
+            "texto": None,
+            "fija": False,
+        },
+        {
+            "clave": "garantia",
+            "nombre": "Garantía",
+            "estado": "especificado",
+            "texto": "12 meses",
+            "fija": False,
+        },
+    ]
+
+
+def test_la_ia_recibe_las_condiciones_nuevas_de_las_demas_ofertas(cliente, datos, ia_simulada):
+    ia_simulada["respuesta"] = {
+        **CON_CONDICIONES,
+        "otras_condiciones": [{"nombre": "Garantía", "estado": "incluido", "texto": None}],
+    }
+    leida(cliente, datos)
+    assert not any("Condiciones que ya han salido" in str(p) for p in ia_simulada["partes"])
+    leida(cliente, datos, correo=eml(remitente="ofertas@zeta.test"))
+    texto = str(ia_simulada["partes"])
+    assert "Condiciones que ya han salido en otras ofertas" in texto
+    assert "- Garantía" in texto
+
+
+def test_el_ingeniero_anade_cambia_y_quita_condiciones_nuevas(cliente, datos):
+    oferta = subir(cliente, datos).json
+    ruta = url(datos, f"/{oferta['id']}")
+
+    def nuevas(respuesta):
+        assert respuesta.status_code == 200, respuesta.json
+        return [(c["nombre"], c["estado"]) for c in respuesta.json["condiciones"] if not c["fija"]]
+
+    anadir = {"nueva-0": {"nombre": "Garantía", "estado": "especificado", "texto": "2 años"}}
+    assert nuevas(cliente.patch(ruta, json={"condiciones": anadir})) == [
+        ("Garantía", "especificado")
+    ]
+    # Cambiar el nombre: la vieja, sin decir nada, y la nueva.
+    renombrar = {
+        "garantia": {"estado": "no_especificado"},
+        "nueva-0": {"nombre": "Garantía del equipo", "estado": "incluido"},
+    }
+    assert nuevas(cliente.patch(ruta, json={"condiciones": renombrar})) == [
+        ("Garantía del equipo", "incluido")
+    ]
+    quitar = {"garantia_del_equipo": {"estado": "no_especificado"}}
+    assert nuevas(cliente.patch(ruta, json={"condiciones": quitar})) == []
 
 
 def test_borrador_redactado_por_la_ia(cliente, datos, ia_simulada, monkeypatch):
@@ -2057,6 +2192,29 @@ def test_a_un_proveedor_extranjero_se_le_escribe_en_ingles(
     monkeypatch.setattr(ia, "redactar_peticion_datos", falla)
     sin_ia = cliente.post(url(datos, f"/{oferta['id']}/peticion-datos/borrador")).json
     assert sin_ia["cuerpo"].startswith("Buenos días:")
+    assert sin_ia["idioma"] == "es"
+
+
+def test_peticion_de_datos_en_el_idioma_de_la_pestana(cliente, datos, ia_simulada, monkeypatch):
+    """Pestaña «Español» o «Inglés» del correo: manda sobre el idioma
+    del proveedor, que aquí escribe en español."""
+    ia_simulada["respuesta"] = INCOMPLETA
+    oferta = leida(cliente, datos)
+    recibido = []
+
+    def redactar(_config, **datos_ia):
+        recibido.append(datos_ia["ingles"])
+        return {"peticion": "- Payment terms", "avisos": []}
+
+    monkeypatch.setattr(ia, "redactar_peticion_datos", redactar)
+    base = url(datos, f"/{oferta['id']}/peticion-datos/borrador")
+    assert cliente.post(base).json["idioma"] == "es"
+    ingles = cliente.post(f"{base}?idioma=en").json
+    assert ingles["idioma"] == "en"
+    assert ingles["cuerpo"].startswith("Good morning,")
+    assert not any("en inglés" in a for a in ingles["avisos"])
+    assert recibido == [False, True]
+    assert cliente.post(f"{base}?idioma=de").status_code == 400
 
 
 def test_sin_total_el_importe_es_la_suma_de_las_lineas(cliente, datos, ia_simulada):
@@ -2179,7 +2337,9 @@ def test_la_respuesta_completa_y_cambia_la_oferta(cliente, datos, ia_simulada):
     assert "Embalaje" not in completada["datos_que_faltan"]
     # La IA lee solo la respuesta, con lo que se le pidió (no el correo de la oferta).
     textos = [p["text"] for p in ia_simulada["lecturas"][-1] if p.get("type") == "input_text"]
-    assert any("Lo que se le pidió al proveedor" in t and "- Embalaje" in t for t in textos)
+    assert any(
+        "Lo que se le pidió al proveedor" in t and "- Las condiciones de pago" in t for t in textos
+    )
     assert any("Respuesta del proveedor" in t for t in textos)
     assert not any("Correo del proveedor" in t for t in textos)
 
@@ -2373,3 +2533,173 @@ def test_sin_oferta_no_hay_a_que_anadir_datos(cliente, datos):
     assert respuesta.status_code == 400
     assert respuesta.json["detalles"] == {"campo": "proveedor_id"}
     assert "no tiene ninguna oferta a la que añadir datos" in respuesta.json["mensaje"]
+
+
+# --- Condiciones nuevas y avisos: casos límite ----------------------------------------------
+
+
+def test_corregir_con_una_condicion_que_no_se_puede_guardar_da_400(cliente, datos):
+    """Antes, el PATCH daba 200 y la condición desaparecía (o 500 con un NUL)."""
+    oferta = subir(cliente, datos).json
+    ruta = url(datos, f"/{oferta['id']}")
+    for nombre in ("€", "Gar\x00antía", "Validez de la oferta"):
+        enviado = {"nueva-0": {"nombre": nombre, "estado": "especificado", "texto": "x"}}
+        respuesta = cliente.patch(ruta, json={"condiciones": enviado})
+        assert respuesta.status_code == 400, (nombre, respuesta.json)
+        assert respuesta.json["detalles"]["campo"] == "condiciones"
+
+
+def test_la_respuesta_no_avisa_de_una_condicion_que_no_cabe(cliente, datos, ia_simulada):
+    """Antes, con 20 nuevas ya guardadas, la respuesta decía que completaba «garantía»
+    y no aparecía en la oferta."""
+    ia_simulada["respuesta"] = {
+        **INCOMPLETA,
+        "otras_condiciones": [
+            {"nombre": f"Condición {i}", "estado": "incluido", "texto": None} for i in range(20)
+        ],
+    }
+    leida(cliente, datos)
+    ia_simulada["respuesta"] = {
+        **RESPUESTA_DEL_PROVEEDOR,
+        "otras_condiciones": [
+            {"nombre": "Certificado CE e ISO 9001", "estado": "incluido", "texto": None}
+        ],
+    }
+    completada = anadir_datos(cliente, datos).json
+    assert "Certificado CE e ISO 9001" not in [c["nombre"] for c in completada["condiciones"]]
+    completa = next((a for a in completada["avisos"] if "completa:" in a), "")
+    assert "certificado" not in completa.casefold()
+    assert any(
+        "no se han guardado" in a and "«Certificado CE e ISO 9001»" in a
+        for a in completada["avisos"]
+    )
+
+
+def test_la_respuesta_respeta_las_siglas_del_nombre(cliente, datos, ia_simulada):
+    """Antes: «completa: … certificado ce e iso 9001»."""
+    ia_simulada["respuesta"] = INCOMPLETA
+    leida(cliente, datos)
+    ia_simulada["respuesta"] = {
+        **RESPUESTA_DEL_PROVEEDOR,
+        "otras_condiciones": [
+            {"nombre": "Certificado CE e ISO 9001", "estado": "incluido", "texto": None}
+        ],
+    }
+    avisos = " ".join(anadir_datos(cliente, datos).json["avisos"])
+    assert "certificado CE e ISO 9001" in avisos
+
+
+def test_listar_las_ofertas_no_hace_una_consulta_mas_por_oferta(app, cliente, datos, ia_simulada):
+    """Antes, `que_falta` buscaba las demás ofertas una vez por cada oferta."""
+    from sqlalchemy import event
+
+    ia_simulada["respuesta"] = INCOMPLETA
+    leida(cliente, datos)
+    leida(cliente, datos, correo=eml(remitente="ofertas@zeta.test"))
+    motor = app.extensions["remate.motor"]
+    consultas = []
+    escuchar = lambda *_args, **_kw: consultas.append(1)  # noqa: E731
+    event.listen(motor, "before_cursor_execute", escuchar)
+    try:
+        con_dos = cliente.get(url(datos))
+        n_dos = len(consultas)
+        with app.extensions["remate.sesiones"]() as sesion:
+            sesion.add(Proveedor(nombre="Tercera", email="ofertas@tercera.test"))
+            sesion.commit()
+        leida(cliente, datos, correo=eml(remitente="ofertas@tercera.test"))
+        consultas.clear()
+        con_tres = cliente.get(url(datos))
+        n_tres = len(consultas)
+    finally:
+        event.remove(motor, "before_cursor_execute", escuchar)
+    assert con_dos.status_code == con_tres.status_code == 200
+    assert len(con_tres.json) == 3
+    # Cada oferta más trae sus líneas, su proveedor…, pero no otra búsqueda de las demás.
+    assert n_tres - n_dos <= 3
+
+
+@pytest.mark.parametrize(
+    ("aviso", "legible"),
+    [
+        ("Cable null-modem incluido.", "Cable null-modem incluido."),
+        ("La fecha es null.", "La fecha no tiene valor."),
+        ("Las fechas son null.", "Las fechas no tienen valor."),
+        ("El precio es NULL.", "El precio no tiene valor."),
+        ("Embalaje en no_especificado.", "Embalaje en «No especificado»."),
+        ("Transporte no_incluido.", "Transporte «No incluido»."),
+        ("Mira otras_condiciones.", "Mira otras condiciones."),
+        ("Importe_sin_iva dudoso.", "importe sin IVA dudoso."),
+        (
+            "Revisa materia_prima e incluye_precio.",
+            "Revisa «Revisión del precio de materia prima» y «Qué incluye el precio».",
+        ),
+    ],
+)
+def test_avisos_de_la_ia_bien_escritos(aviso, legible):
+    """Antes: «Cable vacío-modem», «La fecha está vacío», estados sin traducir…"""
+    assert ofertas_servicio._aviso_legible(aviso) == legible
+
+
+def test_el_aviso_de_lineas_descartadas_tiene_un_limite():
+    """Antes, 60 líneas con una descripción de 3000 caracteres daban un aviso de 3571."""
+    aviso = ofertas_servicio._lineas_descartadas(["x" * 3000] + [f"Línea {i}" for i in range(59)])
+    assert len(aviso) < 500
+    assert "y 55 más" in aviso
+
+
+# --- Más casos límite --------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("aviso", "legible"),
+    [
+        # Con la i turca se encontraba un nombre que luego no estaba.
+        ("Revisa ımporte_sin_iva.", "Revisa ımporte_sin_iva."),
+        # «e» antes de «i» se queda; y al empezar una frase, en mayúscula.
+        (
+            "Revisa materia_prima e incluye_precio.",
+            "Revisa «Revisión del precio de materia prima» y «Qué incluye el precio».",
+        ),
+        ("Revisa «Embalaje» e «Incoterm».", "Revisa «Embalaje» e «Incoterm»."),
+        ("Null en el importe.", "Sin valor en el importe."),
+        ("Es null. Revisa.", "No tiene valor. Revisa."),
+        (
+            "El precio es null. Es null también la fecha.",
+            "El precio no tiene valor. No tiene valor también la fecha.",
+        ),
+    ],
+)
+def test_avisos_de_la_ia_segunda_pasada(aviso, legible):
+    assert ofertas_servicio._aviso_legible(aviso) == legible
+
+
+def test_una_condicion_guardada_con_otra_clave_se_puede_quitar(app, cliente, datos):
+    """Antes, con la clave de una versión anterior (`strae`), la API la enseñaba como `strasse` y
+    mandar `strasse` con «No especificado» no la quitaba."""
+    oferta = subir(cliente, datos).json
+    with app.extensions["remate.sesiones"]() as sesion:
+        guardada = sesion.get(Oferta, oferta["id"])
+        guardada.condiciones = {"strae": {"nombre": "Straße", "estado": "incluido", "texto": None}}
+        sesion.commit()
+    ruta = url(datos, f"/{oferta['id']}")
+    respuesta = cliente.patch(
+        ruta, json={"condiciones": {"strasse": {"estado": "no_especificado"}}}
+    )
+    assert respuesta.status_code == 200, respuesta.json
+    assert [c for c in respuesta.json["condiciones"] if not c["fija"]] == []
+
+
+def test_con_veinte_se_puede_cambiar_una_mandando_su_clave(cliente, datos):
+    """Antes, estando en 20, cambiar el nombre de una mandando su propia
+    clave daba 400 «Como mucho 20» (se contaba dos veces)."""
+    oferta = subir(cliente, datos).json
+    ruta = url(datos, f"/{oferta['id']}")
+    veinte = {f"n-{i}": {"nombre": f"Condición {i}", "estado": "incluido"} for i in range(20)}
+    assert cliente.patch(ruta, json={"condiciones": veinte}).status_code == 200
+    cambio = {"condicion_0": {"nombre": "Garantía", "estado": "incluido"}}
+    respuesta = cliente.patch(ruta, json={"condiciones": cambio})
+    assert respuesta.status_code == 200, respuesta.json
+    nombres = [c["nombre"] for c in respuesta.json["condiciones"] if not c["fija"]]
+    assert "Garantía" in nombres
+    assert "Condición 0" not in nombres
+    assert len(nombres) == 20

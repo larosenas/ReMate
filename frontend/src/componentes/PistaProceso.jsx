@@ -11,15 +11,18 @@ function claseTramo(numero, hechos, cerrada) {
 // `estado`: estado actual; si está cancelada, `estadoPrevio` es el que tenía al cancelarla.
 export default function PistaProceso({ estado, estadoPrevio = null, compacta = false }) {
   const cancelada = estado === 'cancelada'
-  const hechos = pasosHechos(cancelada ? estadoPrevio : estado)
+  // ADR 0017: una repartida ha hecho los pasos 1 a 3 y sigue en sus partes.
+  const repartida = estado === 'repartida'
+  const hechos = repartida ? 3 : pasosHechos(cancelada ? estadoPrevio : estado)
   const entregada = estado === 'entregado'
-  const enCurso = cancelada || entregada ? null : PASOS[hechos]
+  const parada = cancelada || repartida
+  const enCurso = parada || entregada ? null : PASOS[hechos]
 
   if (compacta) {
     return (
       <span className="flex gap-0.5" aria-hidden="true">
         {PASOS.map((p) => (
-          <span key={p.numero} className={`h-1.5 w-3 rounded-full ${claseTramo(p.numero, hechos, cancelada)}`} />
+          <span key={p.numero} className={`h-1.5 w-3 rounded-full ${claseTramo(p.numero, hechos, parada)}`} />
         ))}
       </span>
     )
@@ -27,7 +30,9 @@ export default function PistaProceso({ estado, estadoPrevio = null, compacta = f
 
   const resumen = cancelada
     ? `Cancelada después del paso ${hechos} de 7`
-    : entregada
+    : repartida
+      ? 'Repartida entre varios proveedores: sigue en sus partes'
+      : entregada
       ? 'Proceso terminado: pedido entregado'
       : `Paso ${enCurso.numero} de 7: ${enCurso.nombre}`
   return (
@@ -37,7 +42,7 @@ export default function PistaProceso({ estado, estadoPrevio = null, compacta = f
           const actual = p.numero === enCurso?.numero
           return (
             <li key={p.numero} className="min-w-0">
-              <span className={`block h-2 rounded-full ${claseTramo(p.numero, hechos, cancelada)}`} />
+              <span className={`block h-2 rounded-full ${claseTramo(p.numero, hechos, parada)}`} />
               <span
                 className={`mt-2 hidden truncate text-xs sm:block ${actual ? 'font-medium text-marca-texto' : 'text-slate-500'}`}
                 title={p.nombre}

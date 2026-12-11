@@ -111,6 +111,33 @@ def test_lo_que_no_se_puede_leer_se_avisa(nombre, formato, datos, consejo):
     assert consejo in contenido.avisos[0]
 
 
+@pytest.mark.parametrize(
+    ("nombre", "datos"),
+    [
+        ("oferta.zip", b"PK\x03\x04comprimido"),  # un ZIP marcado como PDF
+        ("oferta.pdf", b"PK\x03\x04renombrado"),  # un ZIP con la extensión cambiada
+        ("vacio.pdf", b""),
+    ],
+)
+def test_lo_marcado_como_pdf_que_no_es_pdf_no_se_envia(nombre, datos):
+    # OpenAI rechaza la petición entera (BadRequestError) y no se leería ninguna parte de la
+    # oferta.
+    contenido = Contenido()
+    adjuntos_ia.preparar(contenido, nombre, "pdf", datos)
+    assert contenido.partes == []
+    assert len(contenido.avisos) == 1
+    assert nombre in contenido.avisos[0]
+    assert "no es un PDF" in contenido.avisos[0]
+
+
+def test_pdf_con_algo_delante_de_la_cabecera_se_envia():
+    # La norma admite bytes antes de «%PDF-» (en los primeros 1.024).
+    contenido = Contenido()
+    adjuntos_ia.preparar(contenido, "oferta.pdf", "pdf", b"\xef\xbb\xbf%PDF-1.4")
+    assert contenido.partes[0]["type"] == "input_file"
+    assert contenido.avisos == []
+
+
 def test_office_danado():
     contenido = Contenido()
     adjuntos_ia.preparar(contenido, "oferta.docx", "word", b"no es un zip")
@@ -244,3 +271,26 @@ def test_el_tamano_que_declara_el_zip_no_vale():
     with pytest.raises(adjuntos_ia.ArchivoIlegible):
         adjuntos_ia.texto_excel(datos)
     assert time.monotonic() - inicio < 3
+
+
+def test_vista_previa_del_excel_con_una_celda_vacia():
+    """El .xlsx no guarda las celdas vacías y el precio de la columna C
+    salía debajo de la B. La IA sigue leyendo los valores seguidos, como siempre."""
+    libro = zip_con(
+        {
+            "xl/workbook.xml": f"""<workbook xmlns="{S}" xmlns:r="{R}"><sheets>
+              <sheet name="Oferta" sheetId="1" r:id="rId1"/></sheets></workbook>""",
+            "xl/_rels/workbook.xml.rels": f"""<Relationships xmlns="{REL}">
+              <Relationship Id="rId1" Target="worksheets/sheet1.xml"/></Relationships>""",
+            "xl/worksheets/sheet1.xml": f"""<worksheet xmlns="{S}"><sheetData>
+              <row r="1"><c r="A1" t="inlineStr"><is><t>Descripción</t></is></c>
+                <c r="B1" t="inlineStr"><is><t>Cantidad</t></is></c>
+                <c r="C1" t="inlineStr"><is><t>Precio</t></is></c></row>
+              <row r="2"><c r="A2" t="inlineStr"><is><t>Tornillo</t></is></c>
+                <c r="C2"><v>5</v></c></row>
+            </sheetData></worksheet>""",
+        }
+    )
+    [hoja] = adjuntos_ia.hojas_excel(libro, por_columna=True).hojas
+    assert hoja.filas == [["Descripción", "Cantidad", "Precio"], ["Tornillo", "", "5"]]
+    assert adjuntos_ia.texto_excel(libro).endswith("Tornillo\t5")

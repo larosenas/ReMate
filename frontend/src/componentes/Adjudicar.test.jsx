@@ -1,11 +1,13 @@
 // CU-005 — Pruebas de la adjudicación y de la información para SAP (la API se simula).
-import { fireEvent, render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import { descargar } from '../api/descargar.js'
 import { filasComoTexto } from '../sap.js'
 import Adjudicar from './Adjudicar.jsx'
 import InformacionSap from './InformacionSap.jsx'
+import TablaSap from './TablaSap.jsx'
 import { cuerpoDe, respuestaJson, simularFetch } from '../pruebas/api.js'
+import { problemasDeAccesibilidad } from '../pruebas/accesibilidad.js'
 
 vi.mock('../api/descargar.js', () => ({ descargar: vi.fn() }))
 
@@ -48,7 +50,7 @@ describe('Adjudicar', () => {
     // Al elegir la oferta, la pantalla baja hasta aquí y el foco va al título.
     expect(document.activeElement).toHaveTextContent('Adjudicar a FICMEC')
     expect(await screen.findByText(/SOLICITADO POR: Ana Prueba/)).toBeInTheDocument()
-    expect(screen.getByRole('status')).toHaveTextContent('Falta justificar el plazo.')
+    expect(screen.getAllByRole('status').map((s) => s.textContent).join(' ')).toContain('Falta justificar el plazo.')
     expect(screen.getByText('20,50')).toBeInTheDocument()
     expect(screen.getByText(/ofertas@ficmec.test/)).toBeInTheDocument()
     fireEvent.change(screen.getByLabelText(/descripción de la inversión/i), { target: { value: 'Rodamientos de la línea 3.' } })
@@ -122,8 +124,41 @@ describe('Adjudicar: avisos y volver a preparar', () => {
     ])
     render(<Adjudicar necesidad={NECESIDAD} oferta={OFERTA} onCancelar={vi.fn()} onAdjudicada={vi.fn()} />)
     expect(await screen.findByRole('alert')).toHaveTextContent('La oferta no tiene partidas.')
-    expect(screen.getByRole('status')).toHaveTextContent('Falta justificar el plazo.')
+    expect(screen.getAllByRole('status').map((s) => s.textContent).join(' ')).toContain('Falta justificar el plazo.')
     expect(screen.getByRole('button', { name: 'Confirmar la adjudicación' })).toBeDisabled()
+  })
+
+  it('con la pestaña «Inglés» adjudica con el correo en inglés y la descripción de SAP sin tocar', async () => {
+    const adjudicada = vi.fn()
+    const ingles = { ...BORRADOR, descripcion_inversion: 'Otra descripción', correo: { ...BORRADOR.correo, idioma: 'en', cuerpo: 'Good morning…' } }
+    simularApi([
+      ['POST', '/api/necesidades/7/adjudicacion/borrador?idioma=en', () => respuestaJson(ingles)],
+      ['POST', '/api/necesidades/7/adjudicacion', () => respuestaJson({ ...NECESIDAD, estado: 'pendiente_solicitud_sap' })],
+    ])
+    render(<Adjudicar necesidad={NECESIDAD} oferta={OFERTA} onCancelar={vi.fn()} onAdjudicada={adjudicada} />)
+    fireEvent.click(await screen.findByRole('tab', { name: 'Inglés' }))
+    expect(await screen.findByDisplayValue('Good morning…')).toBeInTheDocument()
+    expect(screen.getByLabelText(/descripción de la inversión/i)).toHaveValue('Cambio de rodamientos.')
+    await screen.findByRole('option', { name: 'Ana Prueba' })
+    fireEvent.click(screen.getByRole('button', { name: 'Confirmar la adjudicación' }))
+    await vi.waitFor(() => expect(adjudicada).toHaveBeenCalled())
+    expect(cuerpoDe('POST', '/api/necesidades/7/adjudicacion')).toMatchObject({
+      descripcion_inversion: 'Cambio de rodamientos.',
+      cuerpo_correo: 'Good morning…',
+    })
+  })
+
+  it('un cambio en la pestaña «Inglés» también pide confirmar antes de volver a preparar', async () => {
+    simularApi([
+      ['POST', '/api/necesidades/7/adjudicacion/borrador?idioma=en', () => respuestaJson({ ...BORRADOR, correo: { ...BORRADOR.correo, idioma: 'en', cuerpo: 'Good morning…' } })],
+    ])
+    render(<Adjudicar necesidad={NECESIDAD} oferta={OFERTA} onCancelar={vi.fn()} onAdjudicada={vi.fn()} />)
+    fireEvent.click(await screen.findByRole('tab', { name: 'Inglés' }))
+    fireEvent.change(await screen.findByDisplayValue('Good morning…'), { target: { value: 'Edited' } })
+    fireEvent.click(screen.getByRole('tab', { name: 'Español' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Volver a preparar' }))
+    expect(screen.getByText(/Se perderán los cambios que has hecho en los textos/)).toBeInTheDocument()
+    expect(globalThis.fetch.mock.calls.filter(([r]) => r === '/api/necesidades/7/adjudicacion/borrador')).toHaveLength(1)
   })
 
   it('vuelve a pedir el borrador a la IA', async () => {
@@ -161,6 +196,66 @@ describe('InformacionSap', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Copiar las filas' }))
     await vi.waitFor(() => expect(copiar).toHaveBeenLastCalledWith('Rodamiento 6204-2RS inox\t2,5\t20,50\t15.11.2026\tFICMEC'))
     expect(screen.getByRole('link', { name: 'Descargar el .eml de adjudicación' })).toHaveAttribute('href', '/api/necesidades/7/adjudicacion.eml')
+    // Para adjuntarlas en SAP.
+    expect(screen.getByRole('link', { name: 'Descargar todas las ofertas (.zip)' })).toHaveAttribute('href', '/api/necesidades/7/ofertas.zip')
+    vi.unstubAllGlobals()
+  })
+
+  it('copia una columna, un valor por línea, para pegarla en SAP', async () => {
+    const copiar = vi.fn().mockResolvedValue()
+    vi.stubGlobal('navigator', { clipboard: { writeText: copiar } })
+    render(<TablaSap filas={[FILAS[0], { ...FILAS[0], short_text: 'Montaje\tfinal', valuation_price: '99,00' }]} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Copiar la columna Short Text' }))
+    await vi.waitFor(() => expect(copiar).toHaveBeenCalledWith('Rodamiento 6204-2RS inox\nMontaje final'))
+    expect(await screen.findByRole('button', { name: 'Copiar la columna Short Text' })).toHaveTextContent('Copiada')
+    fireEvent.click(screen.getByRole('button', { name: 'Copiar la columna Valuation Price' }))
+    await vi.waitFor(() => expect(copiar).toHaveBeenLastCalledWith('20,50\n99,00'))
+    expect(screen.getByRole('button', { name: 'Copiar la columna Short Text' })).toHaveTextContent('Copiar')
+    vi.unstubAllGlobals()
+  })
+
+  it('el título de cada columna es solo su nombre y lo copiado se anuncia', async () => {
+    vi.stubGlobal('navigator', { clipboard: { writeText: vi.fn().mockResolvedValue() } })
+    render(
+      <main>
+        <TablaSap filas={FILAS} />
+      </main>,
+    )
+    expect(screen.getByRole('columnheader', { name: 'Short Text' })).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Copiar la columna Short Text' }))
+    expect(await screen.findByRole('status')).toHaveTextContent('Columna Short Text copiada')
+    fireEvent.click(screen.getByRole('button', { name: 'Copiar las filas' }))
+    await vi.waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('Filas copiadas'))
+    expect(await problemasDeAccesibilidad()).toEqual([])
+    vi.unstubAllGlobals()
+  })
+
+  it('al copiar otra vez antes de 3 s, «Copiada» dura 3 s desde la última', async () => {
+    vi.useFakeTimers()
+    vi.stubGlobal('navigator', { clipboard: { writeText: vi.fn().mockResolvedValue() } })
+    const esperar = (ms) => act(() => vi.advanceTimersByTimeAsync(ms))
+    try {
+      render(<TablaSap filas={FILAS} />)
+      const boton = () => screen.getByRole('button', { name: 'Copiar la columna Short Text' })
+      fireEvent.click(boton())
+      await esperar(2000)
+      expect(boton()).toHaveTextContent('Copiada')
+      fireEvent.click(boton())
+      await esperar(2000)
+      expect(boton()).toHaveTextContent('Copiada')
+      await esperar(1100)
+      expect(boton()).toHaveTextContent(/^Copiar$/)
+    } finally {
+      vi.useRealTimers()
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it('si no se puede copiar una columna, pide copiarla a mano', async () => {
+    vi.stubGlobal('navigator', { clipboard: { writeText: vi.fn().mockRejectedValue(new Error('no')) } })
+    render(<TablaSap filas={FILAS} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Copiar la columna Requisitioner' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('No se ha podido copiar')
     vi.unstubAllGlobals()
   })
 

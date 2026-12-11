@@ -7,6 +7,7 @@ from waitress import serve
 from app import create_app
 from app.config import Config, cargar_config
 from app.integraciones import archivos
+from app.version import DESCONOCIDA
 
 
 def ajustes_de_proxy(config: Config) -> dict:
@@ -26,8 +27,14 @@ def ajustes_de_proxy(config: Config) -> dict:
 def servir() -> None:
     """Carga una sola configuración y sirve la interfaz y la API con Waitress."""
     config = cargar_config()
+    app = create_app(config)
+    version = app.config["REMATE_VERSION"]
+    if version == DESCONOCIDA:
+        app.logger.warning("Arranca ReMate sin versión: falta el archivo VERSION o no es válido")
+    else:
+        app.logger.info("Arranca ReMate %s", version)
     serve(
-        create_app(config),
+        app,
         host=config.host,
         port=config.port,
         # Por encima de las llamadas a la IA a la vez (ia.LLAMADAS_A_LA_VEZ, 8): aunque estén todas

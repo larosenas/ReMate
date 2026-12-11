@@ -2,8 +2,7 @@
   "name": "remate-frontend",
   "private": true,
   "author": "Laro Señas",
-  "license": "UNLICENSED",
-  "version": "0.1.0",
+  "license": "MIT",
   "type": "module",
   "scripts": {
     "dev": "vite",

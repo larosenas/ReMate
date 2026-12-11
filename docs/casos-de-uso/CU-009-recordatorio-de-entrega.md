@@ -43,6 +43,7 @@ En la misma ejecución, el sistema reintenta los avisos a los avisados del pedid
 - Antes de cada envío se vuelve a comprobar la necesidad y se bloquea, para que un retraso, una entrega o dos ejecuciones simultáneas no se pisen.
 - Con usuario de SMTP, la conexión tiene que ir cifrada (TLS). La salida del comando no muestra correos de personas.
 - Plantilla fija, sin IA. El enlace solo se incluye si está configurada la dirección de la aplicación (`APP_URL`).
+- En una parte de un reparto ([ADR 0017](../adr/0017-repartir-una-necesidad-entre-proveedores.md)), el asunto lleva el código de la necesidad original, el mismo de sus demás correos; el texto dice qué parte es (`…-A`).
 - Cada ejecución queda en el registro de la aplicación ([ADR 0008](../adr/0008-registro-en-la-base-de-datos.md)).
 
 ## Criterios de aceptación

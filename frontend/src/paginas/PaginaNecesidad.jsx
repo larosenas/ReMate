@@ -5,9 +5,11 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link, useLocation, useParams } from 'react-router'
 import { obtenerNecesidad, urlAdjunto, urlSolicitudEml } from '../api/necesidades.js'
 import { urlPedidoEml } from '../api/pedidoSap.js'
+import AmpliarSolicitud from '../componentes/AmpliarSolicitud.jsx'
 import CancelarNecesidad from '../componentes/CancelarNecesidad.jsx'
 import ConfirmarPedidoSap from '../componentes/ConfirmarPedidoSap.jsx'
 import Desplegable from '../componentes/Desplegable.jsx'
+import EditarNecesidad from '../componentes/EditarNecesidad.jsx'
 import EnviarPedidoSap from '../componentes/EnviarPedidoSap.jsx'
 import EtiquetaEstado from '../componentes/EtiquetaEstado.jsx'
 import InformacionSap from '../componentes/InformacionSap.jsx'
@@ -17,16 +19,25 @@ import SeccionEntrega, { ListaRetrasos } from '../componentes/SeccionEntrega.jsx
 import SeccionOfertas from '../componentes/SeccionOfertas.jsx'
 import SolicitarOfertas from '../componentes/SolicitarOfertas.jsx'
 import { enfocarTitulo, llevarA, subirArriba } from '../desplazamiento.js'
-import { ESTADOS, estadoAntesDeCancelar } from '../estados.js'
+import { CERRADOS, ESTADOS, estadoAntesDeCancelar, estadoVisible } from '../estados.js'
+import ComoSeRepartio from '../componentes/ComoSeRepartio.jsx'
 import { esId } from '../rutas.js'
 import { fechaCorta, fechaHora } from '../formatos.js'
 import EnlaceArchivo from '../componentes/EnlaceArchivo.jsx'
 
-// Cambios de estado y de peticionario (al dar de baja al anterior), por orden de fecha.
+// Cambios de estado y de peticionario (al dar de baja al anterior) y
+// lo cambiado después de pedir ofertas, por orden de fecha.
 function historialCompleto(necesidad) {
-  return [...necesidad.historial, ...(necesidad.cambios_peticionario ?? [])].sort(
+  return [...necesidad.historial, ...(necesidad.cambios_peticionario ?? []), ...(necesidad.cambios_datos ?? [])].sort(
     (a, b) => new Date(a.cambiado_en) - new Date(b.cambiado_en),
   )
+}
+
+// El texto de un cambio hecho después de pedir ofertas.
+function textoCambio(c) {
+  if (c.que === 'descripcion') return 'Descripción cambiada'
+  if (c.que === 'adjuntos') return `Adjuntos añadidos: ${c.detalle}`
+  return `Más proveedores: ${c.detalle}`
 }
 
 // La clave hace que, al pasar de una necesidad a otra, la pantalla empiece de cero (sin mostrar
@@ -66,7 +77,7 @@ function DetalleNecesidad({ id }) {
     const antes = estadoVisto.current
     estadoVisto.current = necesidad.estado
     if (antes === necesidad.estado) return
-    if (['entregado', 'cancelada'].includes(necesidad.estado)) {
+    if (CERRADOS.includes(necesidad.estado)) {
       if (antes) {
         subirArriba()
         enfocarTitulo(titulo.current)
@@ -91,7 +102,11 @@ function DetalleNecesidad({ id }) {
   }
   if (!necesidad) return <p className="text-slate-600">Cargando…</p>
 
-  const cerrada = ['entregado', 'cancelada'].includes(necesidad.estado)
+  const cerrada = CERRADOS.includes(necesidad.estado)
+  // Después de pedir ofertas y hasta adjudicar se puede cambiar la descripción, añadir
+  // adjuntos y pedir oferta a más proveedores. Tras repartir, en ninguna: ni en las partes ni en la
+  // original, que pasa a «Repartida».
+  const editable = ['en_cotizacion', 'en_evaluacion'].includes(necesidad.estado) && !necesidad.origen
   const datos = [
     ['Código', necesidad.codigo],
     ['Proyecto', necesidad.proyecto],
@@ -134,10 +149,38 @@ function DetalleNecesidad({ id }) {
           </h1>
           <div className="mt-3 flex flex-wrap items-center gap-3 text-sm">
             <span className="font-medium text-marca-acento tabular-nums">{necesidad.codigo}</span>
-            <EtiquetaEstado estado={necesidad.estado} texto={necesidad.estado_texto} />
+            <EtiquetaEstado estado={estadoVisible(necesidad)} texto={necesidad.estado_texto} />
           </div>
         </div>
-        <PistaProceso estado={necesidad.estado} estadoPrevio={estadoAntesDeCancelar(necesidad.historial)} />
+        <PistaProceso
+          estado={estadoVisible(necesidad)}
+          // Una repartida con todas sus partes canceladas se canceló después del paso 3.
+          estadoPrevio={necesidad.reparto_cerrado === 'cancelada' ? 'en_evaluacion' : estadoAntesDeCancelar(necesidad.historial)}
+        />
+        {/* ADR 0017: la repartida enlaza a sus partes, y cada parte a su original. */}
+        {necesidad.partes?.length > 0 && (
+          <>
+            <ComoSeRepartio necesidad={necesidad} />
+            {necesidad.avisos?.length > 0 && (
+              <div role="status" className="rounded-lg border-l-4 border-amber-400 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+                <ul>
+                  {necesidad.avisos.map((a) => (
+                    <li key={a}>⚠ {a}</li>
+                  ))}
+                </ul>
+              </div>
+            )}
+          </>
+        )}
+        {necesidad.origen && (
+          <p className="rounded-lg border-l-4 border-sky-400 bg-sky-50 px-4 py-3 text-sm">
+            Parte de la necesidad repartida{' '}
+            <Link to={`/necesidades/${necesidad.origen.id}`} className="font-medium text-marca-acento tabular-nums hover:underline">
+              {necesidad.origen.codigo}
+            </Link>
+            . Los adjuntos de la necesidad y los archivos de las ofertas están en ella.
+          </p>
+        )}
         {necesidad.motivo_cancelacion && (
           <p className="rounded-lg border-l-4 border-slate-400 bg-slate-100 px-4 py-3 text-sm">
             <span className="font-medium">Motivo de la cancelación:</span> {necesidad.motivo_cancelacion}
@@ -171,6 +214,7 @@ function DetalleNecesidad({ id }) {
               </ul>
             </>
           )}
+          {editable && <EditarNecesidad necesidad={necesidad} onActualizada={actualizada} />}
         </Desplegable>
 
         {necesidad.estado === 'necesidad_creada' && paso(<SolicitarOfertas necesidad={necesidad} onActualizada={actualizada} />)}
@@ -181,19 +225,45 @@ function DetalleNecesidad({ id }) {
             titulo="2. Solicitud de ofertas"
             resumen={necesidad.proveedores_solicitados.map((p) => p.nombre).join(', ')}
           >
-            <p className="text-sm">
-              Abre el archivo con Outlook y envíalo. Proveedores en copia oculta:{' '}
-              {necesidad.proveedores_solicitados.map((p) => p.nombre).join(', ')}.
-            </p>
-            <div className="mt-3 text-sm">
-              <EnlaceArchivo
-                archivo={necesidad.solicitud_eml}
-                className="inline-block rounded bg-marca-acento px-4 py-2 font-medium text-white shadow hover:bg-marca-acento-oscuro"
-                href={urlSolicitudEml(necesidad.id)}
-              >
-                Descargar el .eml
-              </EnlaceArchivo>
-            </div>
+            {/* Con más proveedores pedidos después, cada petición tiene su .eml con solo sus
+                proveedores; un único botón daría uno como si fuera para todos. */}
+            {necesidad.solicitudes_eml?.length > 1 ? (
+              <p className="text-sm">
+                Proveedores consultados: {necesidad.proveedores_solicitados.map((p) => p.nombre).join(', ')}. Cada petición lleva
+                sus proveedores en copia oculta.
+              </p>
+            ) : (
+              <>
+                <p className="text-sm">
+                  Proveedores en copia oculta:{' '}
+                  {necesidad.proveedores_solicitados.map((p) => p.nombre).join(', ')}.
+                </p>
+                <div className="mt-3 text-sm">
+                  <EnlaceArchivo
+                    archivo={necesidad.solicitud_eml}
+                    className="inline-block rounded bg-marca-acento px-4 py-2 font-medium text-white shadow hover:bg-marca-acento-oscuro"
+                    href={urlSolicitudEml(necesidad.id)}
+                  >
+                    Descargar el .eml
+                  </EnlaceArchivo>
+                </div>
+              </>
+            )}
+            {necesidad.solicitudes_eml?.length > 1 && (
+              <div className="mt-3 text-sm">
+                <p className="font-medium">Todas las peticiones</p>
+                <ul className="mt-1 grid gap-1">
+                  {necesidad.solicitudes_eml.map((s) => (
+                    <li key={s.id}>
+                      <EnlaceArchivo archivo={s} className="text-marca-acento hover:underline" href={urlAdjunto(necesidad.id, s.id)}>
+                        {s.nombre_archivo}
+                      </EnlaceArchivo>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+            {editable && <AmpliarSolicitud necesidad={necesidad} onActualizada={actualizada} />}
           </Desplegable>
         )}
 
@@ -315,7 +385,14 @@ function DetalleNecesidad({ id }) {
               {historialCompleto(necesidad).map((c, i) => (
                 <li key={i} className="relative">
                   <span className="absolute top-1.5 -left-[1.3rem] size-2 rounded-full bg-marca-acento" aria-hidden="true" />
-                  {c.peticionario_nuevo ? (
+                  {c.que ? (
+                    <>
+                      <p className="font-medium">{textoCambio(c)}</p>
+                      <p className="text-xs text-slate-500">
+                        {fechaHora(c.cambiado_en)}, {c.peticionario.nombre_completo}
+                      </p>
+                    </>
+                  ) : c.peticionario_nuevo ? (
                     <>
                       <p className="font-medium">
                         Cambio de peticionario: de {c.peticionario_anterior.nombre_completo} a {c.peticionario_nuevo.nombre_completo}

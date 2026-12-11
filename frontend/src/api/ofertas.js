@@ -1,5 +1,5 @@
 // CU-004 — Llamadas a la API de ofertas.
-import { enviarJson, pedirArchivo, pedirJson } from './cliente.js'
+import { conIdioma, enviarJson, pedirArchivo, pedirJson } from './cliente.js'
 
 const base = (id) => `/api/necesidades/${id}/ofertas`
 
@@ -66,10 +66,22 @@ export function obtenerComparativa(id) {
 
 // Petición de los datos que faltan: el borrador (lo redacta la IA) y el .eml con el
 // cuerpo revisado, que no se guarda en el servidor.
-export function borradorPeticionDatos(id, ofertaId) {
-  return pedirJson(`${base(id)}/${ofertaId}/peticion-datos/borrador`, { method: 'POST' })
+export function borradorPeticionDatos(id, ofertaId, idioma) {
+  return pedirJson(conIdioma(`${base(id)}/${ofertaId}/peticion-datos/borrador`, idioma), { method: 'POST' })
 }
 
 export function generarPeticionDatos(id, ofertaId, cuerpo) {
   return pedirArchivo(`${base(id)}/${ofertaId}/peticion-datos`, { cuerpo })
+}
+
+// ADR 0019 — Comparar por pieza al repartir: la IA agrupa las líneas sin pieza de las ofertas.
+// Devuelve { ofertas (como `listarOfertas`), avisos }.
+export function agruparPiezas(id) {
+  return pedirJson(`/api/necesidades/${id}/piezas`, { method: 'POST' })
+}
+
+// Pasa una línea a otra pieza: `cambio` es { pieza } o, para una pieza nueva solo
+// para ella, { aparte: true }. Devuelve la oferta.
+export function cambiarPieza(id, ofertaId, lineaId, cambio) {
+  return enviarJson(`${base(id)}/${ofertaId}/lineas/${lineaId}`, 'PATCH', cambio)
 }

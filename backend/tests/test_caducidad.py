@@ -142,7 +142,7 @@ def test_el_comando_diario_aplica_la_caducidad(app, entregada, monkeypatch):
 
 
 def test_lo_que_no_se_pudo_borrar_se_reintenta(app, entregada, monkeypatch):
-    """Un archivo abierto (descarga, antivirus, copia) no se puede borrar en Windows: antes se
+    """Un archivo abierto (descarga, copia) no se puede borrar en Windows: antes se
     quedaba en el disco para siempre."""
     raiz = app.config["REMATE"].archivos_dir
     original = caducidad.archivos.borrar

@@ -21,7 +21,7 @@ package "Backend (Flask, backend/app/)" as be {
   component "API REST /api\n(flask-openapi3 + Swagger UI,\nvalidación con Pydantic)" as api
   component "Servicios de negocio\n(código AAAAMMDDNN, estados,\ncomparativa, plazos, formato SAP)" as servicios
   component "Modelos\n(SQLAlchemy)" as modelos
-  component "Cliente de IA\n(biblioteca openai, Responses API:\nleer ofertas, redactar petición\ny adjudicación)" as ia
+  component "Cliente de IA\n(biblioteca openai, Responses API:\nleer ofertas, agrupar por pieza\ny redactar petición, adjudicación,\ndatos que faltan y no selección)" as ia
   component "Lector de correos\n(.eml y .msg)" as lector
   component "Generador de .eml" as eml
   component "Envío de correo (SMTP):\nrecordatorio y aviso\ndel pedido SAP" as smtp

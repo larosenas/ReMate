@@ -29,6 +29,9 @@ from app.servicios.ofertas import _sumar_meses
 
 log = logging.getLogger(__name__)
 CERRADAS = ("entregado", "cancelada")
+# ADR 0017: una repartida guarda los archivos de sus partes; cuenta como cerrada cuando lo están
+# todas ellas.
+REPARTIDA = "repartida"
 MESES_ADJUNTOS_NECESIDAD = 24
 MESES_DOCUMENTOS = 6
 MESES_LOGS = 6
@@ -46,7 +49,17 @@ class Resumen:
 
 
 def cerrada_el(necesidad: Necesidad) -> date | None:
-    """Día (hora de España) en que pasó a «Entregado» o «Cancelada»."""
+    """Día (hora de España) en que pasó a «Entregado» o «Cancelada». Una repartida, el día en que
+    se cerró la última de sus partes (None mientras quede alguna abierta)."""
+    if necesidad.estado == REPARTIDA:
+        cierres_partes = [cerrada_el(p) for p in necesidad.partes]
+        if None in cierres_partes:
+            return None
+        # Sin partes (borradas en el modo admin), desde el día en que se repartió.
+        repartos = [c for c in necesidad.historial if c.estado_nuevo == REPARTIDA]
+        if repartos:
+            cierres_partes.append(repartos[-1].cambiado_en.astimezone(ZONA).date())
+        return max(cierres_partes, default=None)
     cierres = [c for c in necesidad.historial if c.estado_nuevo in CERRADAS]
     return cierres[-1].cambiado_en.astimezone(ZONA).date() if cierres else None
 
@@ -62,7 +75,7 @@ def caducados(sesion: Session, hoy: date, bloquear: bool = False) -> list[Adjunt
     consulta = (
         select(Adjunto)
         .join(Necesidad, Adjunto.necesidad_id == Necesidad.id)
-        .where(Necesidad.estado.in_(CERRADAS), Adjunto.caducado_en.is_(None))
+        .where(Necesidad.estado.in_((*CERRADAS, REPARTIDA)), Adjunto.caducado_en.is_(None))
         .order_by(Adjunto.id)
     )
     if bloquear:

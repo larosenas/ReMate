@@ -83,7 +83,7 @@ def test_borrador_redactado_por_la_ia(cliente, datos, monkeypatch):
     """CU-002 — La IA recibe la descripción y los nombres de los adjuntos (ADR 0011)."""
     recibido = {}
 
-    def redactar(_config, descripcion, nombres_adjuntos):
+    def redactar(_config, descripcion, nombres_adjuntos, ingles=False):
         recibido.update(descripcion=descripcion, adjuntos=nombres_adjuntos)
         return {"peticion": "Solicitamos 4 rodamientos 6204-2RS.", "avisos": ["Revisa el plano."]}
 
@@ -202,7 +202,9 @@ def test_no_se_repite_la_solicitud(cliente, datos):
     assert cliente.post(ruta(datos, "/borrador"), json={}).status_code == 409
 
 
-def test_anadir_adjuntos_solo_en_necesidad_creada(cliente, datos):
+def test_anadir_adjuntos_hasta_adjudicar(cliente, datos):
+    """En «Necesidad creada» y también después de pedir
+    ofertas, diciendo quién (ver tests/test_edicion.py). Cerrada, ya no."""
     url = f"/api/necesidades/{datos['necesidad']}/adjuntos"
     respuesta = cliente.post(
         url,
@@ -212,8 +214,19 @@ def test_anadir_adjuntos_solo_en_necesidad_creada(cliente, datos):
     assert respuesta.status_code == 201
     assert [a["nombre_archivo"] for a in respuesta.json] == ["medidas.xlsx"]
     cliente.post(ruta(datos), json=solicitud(datos))
-    tarde = cliente.post(
+    sin_quien = cliente.post(
         url, data={"adjuntos": [(io.BytesIO(b"x"), "x.txt")]}, content_type="multipart/form-data"
+    )
+    assert sin_quien.status_code == 400
+    cancelada = cliente.post(
+        f"/api/necesidades/{datos['necesidad']}/cancelar",
+        json={"peticionario_id": datos["ana"], "motivo": "Ya no hace falta"},
+    )
+    assert cancelada.status_code == 200
+    tarde = cliente.post(
+        url,
+        data={"adjuntos": [(io.BytesIO(b"x"), "x.txt")], "peticionario_id": str(datos["ana"])},
+        content_type="multipart/form-data",
     )
     assert tarde.status_code == 409
 
@@ -361,6 +374,16 @@ def test_con_menos_de_3_proveedores_hace_falta_el_motivo(cliente, datos):
     )
 
 
+@pytest.mark.parametrize("raro", ["urgencia\x00", "urgencia \ud800"])
+def test_motivo_con_caracteres_que_no_se_guardan(cliente, datos, raro):
+    """El nulo o un sustituto suelto en el motivo daban 500."""
+    respuesta = cliente.post(ruta(datos), json=solicitud(datos, motivo_pocos_proveedores=raro))
+    assert respuesta.status_code == 400
+    assert respuesta.json["detalles"] == {"campo": "motivo_pocos_proveedores"}
+    estado = cliente.get(f"/api/necesidades/{datos['necesidad']}").json["estado"]
+    assert estado == "necesidad_creada"
+
+
 def test_el_motivo_se_guarda_sin_punto_final(cliente, datos):
     respuesta = cliente.post(
         ruta(datos), json=solicitud(datos, motivo_pocos_proveedores="  ser el\nfabricante.  ")
@@ -398,3 +421,51 @@ def test_si_la_ia_esta_ocupada_se_dice_al_redactar(cliente, datos, monkeypatch):
         f"La IA está atendiendo muchas peticiones a la vez. {solicitudes.AVISO_SIN_IA}"
     ]
     assert ia.aviso_sin_ia(ia.ErrorIA("Otra cosa."), "Sin IA.") == "Sin IA."
+
+
+def test_borrador_en_ingles(cliente, datos, monkeypatch):
+    """Pestaña «Inglés» del correo: la IA redacta en inglés con los
+    mismos datos y la aplicación pone su plantilla en inglés. Sin la IA, va en español."""
+    recibido = {}
+
+    def redactar(_config, descripcion, nombres_adjuntos, ingles=False):
+        recibido.update(descripcion=descripcion, ingles=ingles)
+        return {"peticion": "- 4 bearings 6204-2RS.", "avisos": []}
+
+    monkeypatch.setattr(solicitudes.ia, "redactar_peticion", redactar)
+    cuerpo = {"adjunto_ids": [datos["adjunto"]]}
+    borrador = cliente.post(ruta(datos, "/borrador?idioma=en"), json=cuerpo).json
+    assert recibido == {"descripcion": "Necesitamos 4 rodamientos 6204-2RS.", "ingles": True}
+    assert borrador["idioma"] == "en"
+    assert borrador["cuerpo"].startswith(
+        "Good morning,\n\nThe engineering department at Industrias Ficticias would like to request "
+        "a quotation"
+    )
+    assert "- 4 bearings 6204-2RS." in borrador["cuerpo"]
+    assert "Please find attached the available documentation." in borrador["cuerpo"]
+    assert "please state the price and the delivery time" in borrador["cuerpo"]
+    assert borrador["cuerpo"].endswith("Best regards,\nAna Prueba\nIndustrias Ficticias\n")
+    # El asunto es el común de la necesidad, en los dos idiomas.
+    espanol = cliente.post(ruta(datos, "/borrador"), json=cuerpo).json
+    assert recibido["ingles"] is False
+    assert espanol["idioma"] == "es"
+    assert espanol["asunto"] == borrador["asunto"]
+
+    def falla(*_a, **_k):
+        raise solicitudes.ia.ErrorIA("La IA no ha respondido.")
+
+    monkeypatch.setattr(solicitudes.ia, "redactar_peticion", falla)
+    sin_ia = cliente.post(ruta(datos, "/borrador?idioma=en"), json=cuerpo).json
+    assert sin_ia["idioma"] == "es"
+    assert sin_ia["cuerpo"].startswith("Buenos días:")
+
+
+def test_a_la_ia_se_le_dice_el_idioma(monkeypatch):
+    enviado = {}
+    monkeypatch.setattr(
+        solicitudes.ia,
+        "_pedir_json",
+        lambda _config, _tarea, contenido: enviado.update(contenido=contenido) or {"peticion": "x"},
+    )
+    solicitudes.ia.redactar_peticion(None, "Notas", ["plano.pdf"], ingles=True)
+    assert enviado["contenido"].startswith("Idioma del correo: inglés\n\nDescripción de la")

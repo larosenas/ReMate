@@ -128,7 +128,7 @@ describe('SeccionEntrega', () => {
     render(<SeccionEntrega necesidad={aTiempo} onActualizada={vi.fn()} />)
     fireEvent.click(screen.getByRole('button', { name: 'Confirmar la entrega' }))
     const campo = screen.getByLabelText('Comentarios (opcional)')
-    expect(campo).toHaveAccessibleDescription(/Por ejemplo, si el paquete llegó dañado/)
+    expect(campo).toHaveAccessibleDescription('Se verá al comparar ofertas de este proveedor.')
     fireEvent.change(campo, { target: { value: '  El paquete llegó destrozado.  ' } })
     fireEvent.click(screen.getByRole('button', { name: 'Confirmar que ha llegado' }))
     fireEvent.click(screen.getByRole('button', { name: 'Sí, ha llegado' }))

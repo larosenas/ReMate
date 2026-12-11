@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 
 // Copiar texto al portapapeles. `navigator.clipboard` solo existe con HTTPS o en localhost; por
 // HTTP se usa el método antiguo (`execCommand`). Devuelve false si no se ha podido copiar, para
@@ -30,10 +30,15 @@ export const MENSAJE_SIN_COPIAR = 'No se ha podido copiar: selecciona el texto y
 // para que la pantalla pida copiarlo a mano).
 export function useCopiar() {
   const [copiado, setCopiado] = useState(null)
+  // Al copiar otra vez, el plazo de 3 s empieza de nuevo; y no queda pendiente al cerrar la
+  // pantalla.
+  const temporizador = useRef(null)
+  useEffect(() => () => clearTimeout(temporizador.current), [])
   async function copiar(texto) {
     const bien = await copiarTexto(texto)
+    clearTimeout(temporizador.current)
     setCopiado(bien ? 'ok' : 'error')
-    if (bien) setTimeout(() => setCopiado(null), 3000)
+    if (bien) temporizador.current = setTimeout(() => setCopiado(null), 3000)
   }
   return [copiado, copiar]
 }

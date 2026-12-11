@@ -248,3 +248,27 @@ def test_leer_el_numero_solo_en_su_paso(cliente, datos):  # noqa: F811
         content_type="multipart/form-data",
     )
     assert respuesta.status_code == 409
+
+
+def test_borrador_del_correo_en_ingles(cliente, pendiente_pedido):
+    """Pestaña «Inglés» del correo: la misma plantilla en inglés, con la
+    fecha sin la duda de 20/11 o 11/20. Sin elegir idioma, en español, como siempre."""
+    en = "/pedido-sap/borrador?idioma=en"
+    correo = cliente.post(
+        url(pendiente_pedido, en), json={"numero_oferta": "OF-77", "numero_pedido": "4500012345"}
+    ).json
+    assert correo["idioma"] == "en"
+    assert correo["cuerpo"].startswith(
+        "Good morning,\n\nPlease find attached purchase order 4500012345 for your quotation OF-77"
+    )
+    assert "Expected delivery date: 20 November 2026." in correo["cuerpo"]
+    assert correo["cuerpo"].endswith("Best regards,\nAna Prueba\nIndustrias Ficticias\n")
+    sin_pedido = cliente.post(url(pendiente_pedido, en), json={"numero_oferta": "OF-77"}).json
+    assert "Please find attached our official SAP order for your quotation" in sin_pedido["cuerpo"]
+    espanol = cliente.post(
+        url(pendiente_pedido, "/pedido-sap/borrador"), json={"numero_oferta": "OF-77"}
+    ).json
+    assert espanol["idioma"] == "es"
+    assert espanol["cuerpo"].startswith("Buenos días:")
+    otro = cliente.post(url(pendiente_pedido, "/pedido-sap/borrador?idioma=fr"), json={})
+    assert otro.status_code == 400

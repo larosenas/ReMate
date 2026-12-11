@@ -7,21 +7,24 @@ from app.api.errores import error_de_validacion, registrar_manejadores
 from app.base_de_datos import crear_fabrica_de_sesiones, crear_motor
 from app.config import Config, cargar_config
 from app.integraciones import archivos
+from app.version import leer_version
 
 
 def create_app(config: Config | None = None) -> OpenAPI:
     """Crea la aplicación. Las pruebas pasan su propia `config`."""
     config = config or cargar_config()
+    version = leer_version()
 
     app = OpenAPI(
         __name__,
-        info=Info(title="ReMate API", version="0.1.0"),
+        info=Info(title="ReMate API", version=version),
         doc_prefix="/api/docs",
         doc_url="/openapi.json",
         validation_error_status=400,
         validation_error_callback=error_de_validacion,
     )
     app.config["REMATE"] = config
+    app.config["REMATE_VERSION"] = version
     app.config["MAX_CONTENT_LENGTH"] = archivos.MAXIMO_POR_PETICION
     # Registro (logs) en la base de datos, con respaldo en archivo (ADR 0008).
     app.extensions["remate.registro"] = registro.instalar(

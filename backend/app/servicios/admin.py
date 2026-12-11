@@ -23,8 +23,10 @@ from app import fechas
 from app.integraciones import archivos
 from app.modelos.logs import Log
 from app.modelos.necesidades import (
+    CERRADOS,
     ESTADOS,
     Adjunto,
+    CambioDatos,
     CambioEstado,
     CambioPeticionario,
     CodigoBorrado,
@@ -34,7 +36,7 @@ from app.modelos.necesidades import (
 )
 from app.modelos.ofertas import LineaOferta, Oferta
 from app.servicios.entrega import _comentario
-from app.servicios.listas import DatosNoValidos
+from app.servicios.listas import DatosNoValidos, peticionario_activo
 
 log = logging.getLogger(__name__)
 
@@ -53,6 +55,8 @@ DESHACER = {
     ),
     "entregado": ((), ("fecha_entrega_real", "comentario_entrega")),
     "cancelada": ((), ("motivo_cancelacion",)),
+    # ADR 0017: deshacer el reparto borra las hijas (solo si ninguna se ha adjudicado).
+    "repartida": ((), ()),
 }
 MAXIMO_NUMERO_PEDIDO = 50
 
@@ -87,6 +91,9 @@ def borrar_necesidad(sesion: Session, raiz: Path, necesidad_id: int, codigo: str
         return None
     if (codigo or "").strip() != necesidad.codigo:
         raise DatosNoValidos("codigo", "Escribe el código de la necesidad para confirmar.")
+    if necesidad.partes:
+        # Sus partes usan sus archivos y sus ofertas (ADR 0017).
+        raise DatosNoValidos("codigo", "Está repartida: borra antes sus partes.")
     codigo = necesidad.codigo
     rutas = [a.ruta for a in necesidad.adjuntos]
     ofertas = select(Oferta.id).where(Oferta.necesidad_id == necesidad_id)
@@ -97,6 +104,7 @@ def borrar_necesidad(sesion: Session, raiz: Path, necesidad_id: int, codigo: str
         delete(Retraso).where(Retraso.necesidad_id == necesidad_id),
         delete(CambioEstado).where(CambioEstado.necesidad_id == necesidad_id),
         delete(CambioPeticionario).where(CambioPeticionario.necesidad_id == necesidad_id),
+        delete(CambioDatos).where(CambioDatos.necesidad_id == necesidad_id),
         delete(ProveedorSolicitado).where(ProveedorSolicitado.necesidad_id == necesidad_id),
         delete(LineaOferta).where(LineaOferta.oferta_id.in_(ofertas)),
         delete(Adjunto).where(Adjunto.necesidad_id == necesidad_id),
@@ -111,6 +119,44 @@ def borrar_necesidad(sesion: Session, raiz: Path, necesidad_id: int, codigo: str
     _quitar_carpetas_vacias(raiz, codigo)
     log.warning("Modo admin: necesidad %s borrada (%s archivos)", codigo, len(rutas))
     return {"codigo": codigo, "archivos": len(rutas), "no_borrados": no_borrados}
+
+
+def _borrar_partes(sesion: Session, necesidad: Necesidad) -> None:
+    """Deshacer un reparto (ADR 0017): borra sus hijas si todas siguen en «En evaluación». Se
+    bloquean antes, para que nadie adjudique una mientras se borran. Sus códigos no se vuelven a
+    usar: una pudo adjudicarse (y enviarse su correo) y deshacerse después."""
+    partes = list(
+        sesion.scalars(
+            select(Necesidad)
+            .where(Necesidad.necesidad_origen_id == necesidad.id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+    )
+    otras = [p for p in partes if p.estado != "en_evaluacion"]
+    if otras:
+        raise DatosNoValidos(
+            "estado",
+            f"La parte {otras[0].codigo} está en «{ESTADOS[otras[0].estado]}»: el reparto solo "
+            "se deshace con todas sus partes en «En evaluación». Para volver atrás en una parte, "
+            f"busca su código ({otras[0].codigo}) en el modo admin.",
+        )
+    for parte in partes:
+        ofertas = select(Oferta.id).where(Oferta.necesidad_id == parte.id)
+        for consulta in (
+            delete(Retraso).where(Retraso.necesidad_id == parte.id),
+            delete(CambioEstado).where(CambioEstado.necesidad_id == parte.id),
+            delete(CambioPeticionario).where(CambioPeticionario.necesidad_id == parte.id),
+            delete(CambioDatos).where(CambioDatos.necesidad_id == parte.id),
+            delete(ProveedorSolicitado).where(ProveedorSolicitado.necesidad_id == parte.id),
+            delete(LineaOferta).where(LineaOferta.oferta_id.in_(ofertas)),
+            delete(Adjunto).where(Adjunto.necesidad_id == parte.id),
+            delete(Oferta).where(Oferta.necesidad_id == parte.id),
+            delete(Necesidad).where(Necesidad.id == parte.id),
+        ):
+            sesion.execute(consulta)
+        sesion.add(CodigoBorrado(codigo=parte.codigo))
+    sesion.expire(necesidad, ["partes"])
 
 
 def paso_a_deshacer(necesidad: Necesidad) -> CambioEstado | None:
@@ -148,12 +194,45 @@ def _quitar_retraso_de_la_entrega(
         sesion.delete(retraso)
 
 
+def _reasignar_si_hace_falta(
+    sesion: Session, necesidad: Necesidad, despues: str, reasignar_a: int | None
+) -> None:
+    """Si el paso vuelve a abrir una necesidad cerrada (repartida, cancelada o entregada) y su
+    peticionario está dado de baja, pasa a otra persona, como en la baja (CU-003): la baja solo
+    reasigna las necesidades en curso."""
+    if necesidad.estado not in CERRADOS or despues in CERRADOS:
+        return
+    if necesidad.peticionario.eliminado_en is None:
+        return
+    if reasignar_a is None:
+        raise DatosNoValidos(
+            "reasignar_a",
+            f"{necesidad.peticionario.nombre_completo} está dado de baja: elige a quién pasa la "
+            "necesidad.",
+        )
+    nuevo = peticionario_activo(sesion, reasignar_a, "Elige un peticionario activo.")
+    sesion.add(
+        CambioPeticionario(
+            necesidad=necesidad,
+            peticionario_anterior_id=necesidad.peticionario_id,
+            peticionario_nuevo_id=nuevo.id,
+        )
+    )
+    necesidad.peticionario = nuevo
+
+
 def deshacer(
-    sesion: Session, raiz: Path, necesidad_id: int, estado_esperado: str
+    sesion: Session,
+    raiz: Path,
+    necesidad_id: int,
+    estado_esperado: str,
+    reasignar_a: int | None = None,
 ) -> Necesidad | None:
     """Vuelve al estado anterior y quita lo que guardó ese paso. `estado_esperado`: el estado en
     el que la ve quien deshace; si ya no lo es, EstadoCambiado (así, dos a la
-    vez no deshacen dos pasos). None si no existe."""
+    vez no deshacen dos pasos). `reasignar_a`: a quién pasa si vuelve a abrirse y su peticionario
+    está dado de baja (si no se da, DatosNoValidos con el campo `reasignar_a`). None si no
+    existe."""
     necesidad = sesion.get(Necesidad, necesidad_id, with_for_update=True)
     if necesidad is None:
         return None
@@ -175,6 +254,9 @@ def deshacer(
         raise DatosNoValidos(
             "estado", "Ya tiene ofertas: bórralas antes de deshacer la solicitud de ofertas."
         )
+    _reasignar_si_hace_falta(sesion, necesidad, ultimo.estado_anterior, reasignar_a)
+    if necesidad.estado == "repartida":
+        _borrar_partes(sesion, necesidad)
     tipos, campos = DESHACER[necesidad.estado]
     quitar = [a for a in necesidad.adjuntos if a.tipo in tipos]
     rutas = [a.ruta for a in quitar if a.caducado_en is None]
@@ -189,6 +271,11 @@ def deshacer(
         sesion.execute(
             delete(ProveedorSolicitado).where(ProveedorSolicitado.necesidad_id == necesidad_id)
         )
+        # «Más proveedores» deja de ser cierto sin los consultados; los cambios de la
+        # descripción y los adjuntos siguen siéndolo.
+        for cambio in [c for c in necesidad.cambios_datos if c.que == "proveedores"]:
+            necesidad.cambios_datos.remove(cambio)
+            sesion.delete(cambio)
     antes, despues = necesidad.estado, ultimo.estado_anterior
     necesidad.estado = despues
     necesidad.historial.remove(ultimo)
@@ -359,3 +446,14 @@ def registros(sesion: Session, nivel: str | None, limite: int) -> list[Log]:
     if nivel:
         consulta = consulta.where(Log.nivel.in_(NIVELES[NIVELES.index(nivel) :]))
     return list(sesion.scalars(consulta))
+
+
+def borrar_registro(sesion: Session, registro_id: int) -> bool:
+    """Borra un mensaje de `logs`. False si no existe (o ya se había borrado)."""
+    borrados = sesion.execute(delete(Log).where(Log.id == registro_id)).rowcount
+    sesion.commit()
+    if borrados:
+        # En INFO, para que no aparezca un aviso nuevo en la lista de avisos y errores cada vez
+        # que se limpia uno; solo el número, no el texto borrado.
+        log.info("Modo admin: mensaje %s del registro borrado", registro_id)
+    return bool(borrados)

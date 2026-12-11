@@ -137,8 +137,49 @@ def texto_word(datos: bytes) -> str:
     return "\n".join(lineas).strip()
 
 
-def texto_excel(datos: bytes) -> str:
-    """Cada hoja de un `.xlsx` con sus filas (celdas separadas por tabuladores)."""
+@dataclass
+class HojaExcel:
+    nombre: str
+    filas: list[list[str]]
+    # Tenía más de `MAXIMO_FILAS` filas con datos: solo están las primeras.
+    mas_filas: bool = False
+
+
+@dataclass
+class LibroExcel:
+    hojas: list[HojaExcel]
+    # Tenía más de `MAXIMO_HOJAS` hojas: solo están las primeras.
+    mas_hojas: bool = False
+
+
+def _columna(celda: ElementTree.Element) -> int | None:
+    """Columna de la celda (0 para la A) según su referencia («C2»), o None si no la trae."""
+    letras = "".join(ch for ch in (celda.get("r") or "") if ch.isalpha()).upper()
+    if not letras:
+        return None
+    numero = 0
+    for letra in letras:
+        numero = numero * 26 + ord(letra) - 64
+    return numero - 1 if 0 < numero <= 16384 else None
+
+
+def _valores_en_su_columna(fila: ElementTree.Element, compartidas: list[str]) -> list[str]:
+    """Los valores de la fila, cada uno en su columna: el .xlsx no guarda las celdas vacías y, sin
+    esto, un precio de la columna C saldría debajo de la B."""
+    valores: list[str] = []
+    for celda in fila.iter(f"{_S}c"):
+        columna = _columna(celda)
+        if columna is not None and columna > len(valores):
+            valores += [""] * (columna - len(valores))
+        valores.append(_valor_celda(celda, compartidas))
+    return valores
+
+
+def hojas_excel(datos: bytes, por_columna: bool = False) -> LibroExcel:
+    """Las hojas de un `.xlsx` con sus filas no vacías, con los mismos límites que lee la IA. Lo
+    usan la IA (`texto_excel`) y la vista previa de los adjuntos. `por_columna`: cada
+    valor en su columna, con huecos (vista previa); sin él, seguidos, como los ha leído siempre la
+    IA."""
     try:
         with _abrir(datos) as paquete:
             leido = [0]
@@ -153,7 +194,7 @@ def texto_excel(datos: bytes) -> str:
                     f"{_REL}Relationship"
                 )
             }
-            hojas, rutas_leidas = [], set()
+            libro_leido, rutas_leidas = LibroExcel([]), set()
             for hoja in libro.iter(f"{_S}sheet"):
                 destino = relaciones.get(hoja.get(f"{_R}id"), "")
                 ruta = posixpath.normpath(
@@ -162,20 +203,37 @@ def texto_excel(datos: bytes) -> str:
                 if ruta in rutas_leidas:
                     continue
                 if len(rutas_leidas) == MAXIMO_HOJAS:
-                    hojas.append(f"(…el libro tiene más de {MAXIMO_HOJAS} hojas; no se leen)")
+                    libro_leido.mas_hojas = True
                     break
                 rutas_leidas.add(ruta)
-                filas = []
+                leida = HojaExcel(hoja.get("name") or "", [])
                 for fila in _xml(paquete, ruta, leido).iter(f"{_S}row"):
-                    if len(filas) == MAXIMO_FILAS:
-                        filas.append("(…más filas)")
+                    if len(leida.filas) == MAXIMO_FILAS:
+                        leida.mas_filas = True
                         break
-                    valores = [_valor_celda(c, compartidas) for c in fila.iter(f"{_S}c")]
+                    if por_columna:
+                        valores = _valores_en_su_columna(fila, compartidas)
+                    else:
+                        valores = [_valor_celda(c, compartidas) for c in fila.iter(f"{_S}c")]
                     if any(valores):
-                        filas.append("\t".join(valores))
-                hojas.append(f"Hoja «{hoja.get('name')}»:\n" + "\n".join(filas))
+                        leida.filas.append(valores)
+                libro_leido.hojas.append(leida)
     except _ERRORES_DE_LECTURA as error:
         raise ArchivoIlegible("no se encuentran las hojas del libro") from error
+    return libro_leido
+
+
+def texto_excel(datos: bytes) -> str:
+    """Cada hoja de un `.xlsx` con sus filas (celdas separadas por tabuladores)."""
+    libro = hojas_excel(datos)
+    hojas = []
+    for hoja in libro.hojas:
+        filas = ["\t".join(valores) for valores in hoja.filas]
+        if hoja.mas_filas:
+            filas.append("(…más filas)")
+        hojas.append(f"Hoja «{hoja.nombre}»:\n" + "\n".join(filas))
+    if libro.mas_hojas:
+        hojas.append(f"(…el libro tiene más de {MAXIMO_HOJAS} hojas; no se leen)")
     return "\n\n".join(hojas).strip()
 
 
@@ -198,7 +256,15 @@ def preparar(contenido: Contenido, nombre: str, formato: str | None, datos: byte
     titulo = f"Adjunto «{nombre}»"
     try:
         if formato == "pdf":
-            if contenido.archivo(nombre, datos):
+            # Un ZIP (u otro archivo) marcado como PDF hace que OpenAI rechace la petición entera
+            # (BadRequestError) y no se lee nada de la oferta.
+            # La norma admite algo de basura antes de «%PDF-», dentro del primer kilobyte.
+            if b"%PDF-" not in datos[:1024]:
+                contenido.avisos.append(
+                    f"«{nombre}» no se ha enviado a la IA: no es un PDF (¿está comprimido o "
+                    "dañado?). Ábrelo, guárdalo como PDF o copia sus datos a mano."
+                )
+            elif contenido.archivo(nombre, datos):
                 codificado = base64.b64encode(datos).decode("ascii")
                 contenido.partes.append(
                     {

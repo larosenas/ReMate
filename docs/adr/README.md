@@ -20,5 +20,9 @@ Cada decisión de arquitectura duradera se registra en un ADR: contexto y proble
 | [0014](0014-caducidad-de-archivos-y-copias.md) | Caducidad de los archivos y del registro, y copias que ocupan lo mínimo | Aceptada |
 | [0015](0015-modo-admin-con-contrasena.md) | Modo admin con contraseña | Aceptada |
 | [0016](0016-proxy-inverso-con-caddy.md) | Entrada por un nombre con un proxy inverso (Caddy) | Aceptada |
+| [0017](0017-repartir-una-necesidad-entre-proveedores.md) | Repartir una necesidad entre varios proveedores | Aceptada |
+| [0018](0018-versiones-con-semver.md) | Versiones con SemVer adaptado | Aceptada |
+| [0019](0019-comparar-lineas-por-pieza.md) | Comparar por pieza las líneas de las ofertas al repartir | Aceptada |
+| [0020](0020-condiciones-detectadas-por-la-ia.md) | Condiciones detectadas por la IA y comparativa sin filas vacías | Aceptada |
 
 Plantilla para decisiones nuevas: [0000](0000-plantilla.md).

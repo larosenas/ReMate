@@ -1,7 +1,8 @@
 // Modo admin (ADR 0015): buscar una necesidad por su código y deshacer su último paso, corregir
 // datos cerrados o borrarla con todo lo suyo (escribiendo su código para confirmar).
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { borrarNecesidad, corregirNecesidad, deshacerPaso } from '../api/admin.js'
+import { listar } from '../api/listas.js'
 import { listarNecesidades, obtenerNecesidad } from '../api/necesidades.js'
 import { ESTADOS } from '../estados.js'
 import Campo, { claseBoton, claseBotonSecundario, claseEntrada } from './Campo.jsx'
@@ -20,12 +21,18 @@ export default function AdminNecesidad({ alCaducarSesion }) {
   const [necesidad, setNecesidad] = useState(null)
   const [valores, setValores] = useState({})
   const [confirmarDeshacer, setConfirmarDeshacer] = useState(false)
+  // Si al deshacer se vuelve a abrir y su peticionario está dado de baja, el servidor pide a quién
+  // pasa: aquí, la lista de activos y el elegido.
+  const [reasignar, setReasignar] = useState(null)
+  const [reasignarA, setReasignarA] = useState('')
   const [codigoBorrado, setCodigoBorrado] = useState('')
   const [mensaje, setMensaje] = useState(null)
   const [error, setError] = useState(null)
   // Error de un campo concreto al corregir (`detalles.campo` de la API).
   const [errorCampo, setErrorCampo] = useState({})
   const [ocupado, setOcupado] = useState(false)
+  const [enfocar, setEnfocar] = useState(false)
+  const cabecera = useRef(null)
 
   async function hacer(accion) {
     setOcupado(true)
@@ -36,6 +43,10 @@ export default function AdminNecesidad({ alCaducarSesion }) {
       await accion()
     } catch (e) {
       if (e.estado === 401) alCaducarSesion()
+      else if (e.detalles?.campo === 'reasignar_a') {
+        const activos = await listar('/api/peticionarios').catch(() => [])
+        setReasignar({ mensaje: e.message, peticionarios: activos.filter((p) => p.activo) })
+      }
       else if (CAMPOS.some(([c]) => c === e.detalles?.campo)) setErrorCampo({ [e.detalles.campo]: e.message })
       else setError(e.message)
     } finally {
@@ -48,26 +59,61 @@ export default function AdminNecesidad({ alCaducarSesion }) {
     setValores(valoresDe(n))
     setConfirmarDeshacer(false)
     setCodigoBorrado('')
+    setReasignar(null)
+    setReasignarA('')
   }
 
   const buscar = (evento) => {
     evento.preventDefault()
+    // La letra de una parte, en mayúscula aunque se escriba en minúscula («2026113001-a»).
+    const buscado = codigo.trim().toUpperCase()
     hacer(async () => {
-      const encontrada = (await listarNecesidades()).find((n) => n.codigo === codigo.trim())
-      if (!encontrada) {
+      const lista = await listarNecesidades()
+      const encontrada = lista.find((n) => n.codigo === buscado)
+      if (encontrada) return mostrar(await obtenerNecesidad(encontrada.id))
+      // ADR 0017: las partes de un reparto cerrado no salen en la lista del panel;
+      // se buscan en su original.
+      const original = lista.find((n) => n.codigos_partes?.includes(buscado))
+      const parte = original && (await obtenerNecesidad(original.id)).partes?.find((p) => p.codigo === buscado)
+      if (!parte) {
         setNecesidad(null)
-        throw new Error(`No hay ninguna necesidad con el código ${codigo.trim()}.`)
+        throw new Error(`No hay ninguna necesidad con el código ${buscado}.`)
       }
-      mostrar(await obtenerNecesidad(encontrada.id))
+      mostrar(await obtenerNecesidad(parte.id))
     })
   }
 
+  // Abre en el admin una parte o la original de un reparto. El botón pulsado desaparece: el foco
+  // pasa a la necesidad abierta y se anuncia.
+  const abrir = (id) =>
+    hacer(async () => {
+      const otra = await obtenerNecesidad(id)
+      setCodigo(otra.codigo)
+      mostrar(otra)
+      setMensaje(`Abierta la necesidad ${otra.codigo}.`)
+      setEnfocar(true)
+    })
+
+  useEffect(() => {
+    if (enfocar && necesidad) {
+      cabecera.current?.focus()
+      setEnfocar(false)
+    }
+  }, [enfocar, necesidad])
+
   const ultimo = necesidad?.historial?.at(-1)
-  const sePuedeDeshacer = ultimo?.estado_anterior && ultimo.estado_nuevo === necesidad.estado && necesidad.estado !== 'necesidad_creada'
+  // ADR 0017: el reparto solo se deshace con todas sus partes en «En evaluación» (lo comprueba el
+  // servidor); si alguna ha avanzado, no se ofrece y se lleva a sus partes.
+  const partesAvanzadas = (necesidad?.partes ?? []).filter((p) => p.estado !== 'en_evaluacion')
+  const sePuedeDeshacer =
+    ultimo?.estado_anterior &&
+    ultimo.estado_nuevo === necesidad.estado &&
+    necesidad.estado !== 'necesidad_creada' &&
+    !(necesidad.estado === 'repartida' && partesAvanzadas.length > 0)
 
   const deshacer = () =>
     hacer(async () => {
-      mostrar(await deshacerPaso(necesidad.id, necesidad.estado))
+      mostrar(await deshacerPaso(necesidad.id, necesidad.estado, reasignarA ? Number(reasignarA) : null))
       setMensaje(`Paso deshecho: ahora está en «${ESTADOS[ultimo.estado_anterior]}».`)
     })
 
@@ -100,7 +146,7 @@ export default function AdminNecesidad({ alCaducarSesion }) {
       <form onSubmit={buscar} className="flex flex-wrap items-end gap-3">
         <div className="w-56">
           <Campo etiqueta="Código de la necesidad">
-            {(props) => <input {...props} className={claseEntrada} inputMode="numeric" value={codigo} onChange={(e) => setCodigo(e.target.value)} />}
+            {(props) => <input {...props} className={claseEntrada} value={codigo} onChange={(e) => setCodigo(e.target.value)} />}
           </Campo>
         </div>
         <button type="submit" className={claseBotonSecundario} disabled={ocupado || !codigo.trim()}>
@@ -120,12 +166,38 @@ export default function AdminNecesidad({ alCaducarSesion }) {
 
       {necesidad && (
         <div className="grid gap-5">
-          <p className="text-sm">
+          <p ref={cabecera} tabIndex={-1} className="text-sm focus-visible:outline-2 focus-visible:outline-marca-acento">
             <span className="font-medium">
               {necesidad.codigo} {necesidad.titulo}
             </span>{' '}
-            · {ESTADOS[necesidad.estado]}
+            · {necesidad.estado_texto ?? ESTADOS[necesidad.estado]}
           </p>
+          {necesidad.origen && (
+            <p className="text-sm">
+              Parte de la necesidad repartida {necesidad.origen.codigo}.{' '}
+              <button type="button" className="text-marca-acento underline hover:text-marca-acento-oscuro disabled:opacity-50" disabled={ocupado} onClick={() => abrir(necesidad.origen.id)}>
+                Abrir {necesidad.origen.codigo} en el admin
+              </button>
+            </p>
+          )}
+          {necesidad.partes?.length > 0 && (
+            <div className="grid gap-2">
+              <h3 className="font-medium">Partes del reparto</h3>
+              <ul className="grid gap-1 text-sm">
+                {necesidad.partes.map((p) => (
+                  <li key={p.id} className="flex flex-wrap items-center gap-x-3">
+                    <span className="tabular-nums">{p.codigo}</span>
+                    <span>
+                      {p.proveedor ?? '—'} · {p.estado_texto}
+                    </span>
+                    <button type="button" className="text-marca-acento underline hover:text-marca-acento-oscuro disabled:opacity-50" disabled={ocupado} onClick={() => abrir(p.id)}>
+                      Abrir {p.codigo} en el admin
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
 
           <div className="grid gap-2">
             <h3 className="font-medium">Deshacer el último paso</h3>
@@ -136,7 +208,23 @@ export default function AdminNecesidad({ alCaducarSesion }) {
                     Volverá a «{ESTADOS[ultimo.estado_anterior]}» y se quitará lo que guardó el paso (correos y archivos generados,
                     fechas…). Los retrasos registrados se mantienen.
                   </span>
-                  <button type="button" className={claseBoton} disabled={ocupado} onClick={deshacer}>
+                  {reasignar && (
+                    <div className="w-full max-w-sm">
+                      <Campo etiqueta="Pasa a" ayuda={reasignar.mensaje}>
+                        {(props) => (
+                          <select {...props} className={claseEntrada} value={reasignarA} onChange={(e) => setReasignarA(e.target.value)}>
+                            <option value="">Elige un peticionario</option>
+                            {reasignar.peticionarios.map((p) => (
+                              <option key={p.id} value={p.id}>
+                                {p.nombre_completo}
+                              </option>
+                            ))}
+                          </select>
+                        )}
+                      </Campo>
+                    </div>
+                  )}
+                  <button type="button" className={claseBoton} disabled={ocupado || (reasignar && !reasignarA)} onClick={deshacer}>
                     Sí, deshacer
                   </button>
                   <button type="button" className={claseBotonSecundario} onClick={() => setConfirmarDeshacer(false)}>
@@ -150,6 +238,12 @@ export default function AdminNecesidad({ alCaducarSesion }) {
                   </button>
                 </div>
               )
+            ) : necesidad.estado === 'repartida' && partesAvanzadas.length > 0 ? (
+              <p className="text-sm text-slate-600">
+                {partesAvanzadas.map((p) => p.codigo).join(', ')} ya {partesAvanzadas.length === 1 ? 'ha' : 'han'} pasado de «En
+                evaluación»: el reparto solo se deshace con todas sus partes en «En evaluación». Para volver atrás en una parte, ábrela
+                en «Partes del reparto».
+              </p>
             ) : (
               <p className="text-sm text-slate-600">No hay ningún paso que deshacer.</p>
             )}

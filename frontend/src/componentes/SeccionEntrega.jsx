@@ -140,10 +140,6 @@ export default function SeccionEntrega({ necesidad, onActualizada }) {
   return (
     <section className="grid gap-4 rounded-lg border border-t-4 border-slate-200 border-t-marca-acento bg-white p-5 sm:p-6">
       <h2 className="text-2xl font-normal">7. Entrega</h2>
-      <p className="text-sm text-slate-700">
-        Si el proveedor avisa de que no llega a tiempo, registra el retraso con su motivo. Cuando llegue el pedido,
-        confirma la entrega.
-      </p>
       <div>
         <h3 className="mb-2 font-medium">Retrasos</h3>
         <ListaRetrasos retrasos={necesidad.retrasos} />
@@ -199,7 +195,7 @@ export default function SeccionEntrega({ necesidad, onActualizada }) {
           )}
           <Campo
             etiqueta="Comentarios (opcional)"
-            ayuda="Por ejemplo, si el paquete llegó dañado o faltaba algo. Se verá al comparar ofertas de este proveedor más adelante."
+            ayuda="Se verá al comparar ofertas de este proveedor."
             error={errores.comentario}
           >
             {(props) => (

@@ -16,6 +16,7 @@ state "Pendiente pedido SAP" as pedido
 state "Pendiente entrega" as entrega
 state "Entregado" as entregado
 state "Cancelada" as cancelada
+state "Repartida" as repartida
 
 [*] --> creada : 1. Crear necesidad\n(código AAAAMMDDNN)
 
@@ -41,6 +42,16 @@ entrega --> entregado : 7. Confirmar entrega
 
 entregado --> [*]
 
+evaluacion --> repartida : Repartir entre proveedores\n(líneas enteras, al menos 2;\nuna parte por proveedor,\nAAAAMMDDNN-A, en «En evaluación»)
+repartida --> [*]
+
+note right of repartida
+  Final. Cada parte se adjudica y sigue
+  sola los pasos 4 a 7 (ADR 0017).
+  No se cancela; el modo admin la deshace
+  si ninguna parte ha avanzado.
+end note
+
 creada -[dashed]-> cancelada : Cancelar (motivo)
 cotizacion -[dashed]-> cancelada
 evaluacion -[dashed]-> cancelada
@@ -50,7 +61,8 @@ entrega -[dashed]-> cancelada
 cancelada --> [*]
 
 note right of cancelada
-  Desde cualquier estado salvo Entregado.
+  Desde cualquier estado salvo Entregado
+  y Repartida.
   Se guarda el motivo y se conserva
   el histórico.
 end note

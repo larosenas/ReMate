@@ -13,3 +13,14 @@ ZONA = ZoneInfo("Europe/Madrid")
 
 def hoy() -> date:
     return datetime.now(ZONA).date()
+
+
+_MESES_EN = (
+    "January", "February", "March", "April", "May", "June",
+    "July", "August", "September", "October", "November", "December",
+)  # fmt: skip
+
+
+def en_ingles(dia: date) -> str:
+    """«15 December 2026»: en los correos en inglés, sin la duda de 15/12 o 12/15."""
+    return f"{dia.day} {_MESES_EN[dia.month - 1]} {dia.year}"

@@ -85,10 +85,11 @@ def limpiar(app):
 @pytest.fixture
 def listas_vacias(app):
     """Deja vacías las listas de proveedores y peticionarios después de cada prueba."""
-    from app.modelos.listas import Peticionario, Proveedor
+    from app.modelos.listas import Etiqueta, Peticionario, Proveedor
 
     yield
     with app.extensions["remate.sesiones"]() as s:
         s.query(Proveedor).delete()
         s.query(Peticionario).delete()
+        s.query(Etiqueta).delete()
         s.commit()

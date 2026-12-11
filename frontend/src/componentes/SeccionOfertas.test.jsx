@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { aDecimal, diasMedios, fechaCorta, importe, porcentajeConRetraso } from '../formatos.js'
 import { tipoPorExtension } from '../tiposArchivo.js'
 import SeccionOfertas from './SeccionOfertas.jsx'
+import { claveCondicion, condicionesMencionadas } from '../condiciones.js'
 import { llamada, llamadas, respuestaJson, simularFetch } from '../pruebas/api.js'
 import { problemasDeAccesibilidad } from '../pruebas/accesibilidad.js'
 
@@ -267,6 +268,47 @@ describe('SeccionOfertas', () => {
     expect(llamada('POST', '/api/necesidades/7/ofertas')).toBeUndefined()
   })
 
+  it('el PDF se abre en otra pestaña y lo demás en una vista previa, sin descargarlo', async () => {
+    const conAdjuntos = {
+      ...OFERTA,
+      archivos: [
+        ...OFERTA.archivos,
+        { id: 41, tipo: 'adjunto_oferta', formato: 'pdf', nombre_archivo: 'oferta.pdf', tamano: 10, caducado: false },
+        { id: 42, tipo: 'adjunto_oferta', formato: 'pdf', nombre_archivo: 'vieja.pdf', tamano: 10, caducado: true },
+      ],
+    }
+    const correo = { tipo: 'correo', de: 'ventas@acme.test', fecha: '2026-10-22T09:15:00+02:00', asunto: 'Oferta', cuerpo: 'Plazo: 4 semanas.', recortado: false, adjuntos: ['oferta.pdf'] }
+    simularApi([
+      ['GET', '/api/necesidades/7/ofertas', () => respuestaJson([conAdjuntos])],
+      ['GET', '/api/necesidades/7/adjuntos/40/vista', () => respuestaJson(correo)],
+    ])
+    render(
+      <main>
+        <SeccionOfertas necesidad={NECESIDAD} onActualizada={vi.fn()} />
+      </main>,
+    )
+    const pdf = await screen.findByRole('link', { name: /^oferta\.pdf/ })
+    expect(pdf).toHaveTextContent('(se abre en otra pestaña)')
+    expect(pdf).toHaveAttribute('href', '/api/necesidades/7/adjuntos/41?abrir=true')
+    expect(pdf).toHaveAttribute('target', '_blank')
+    expect(pdf).toHaveAttribute('rel', 'noopener')
+    // El correo del proveedor se ve debajo, en la misma pantalla.
+    const boton = screen.getByRole('button', { name: 'oferta.eml' })
+    expect(boton).toHaveAttribute('aria-expanded', 'false')
+    fireEvent.click(boton)
+    const panel = await screen.findByRole('region', { name: 'Vista previa de oferta.eml' })
+    expect(await within(panel).findByText('Plazo: 4 semanas.')).toBeInTheDocument()
+    expect(within(panel).getByText('ventas@acme.test')).toBeInTheDocument()
+    expect(boton).toHaveAttribute('aria-expanded', 'true')
+    expect(await problemasDeAccesibilidad()).toEqual([])
+    fireEvent.click(within(panel).getByRole('button', { name: 'Cerrar la vista previa' }))
+    expect(screen.queryByRole('region', { name: 'Vista previa de oferta.eml' })).not.toBeInTheDocument()
+    expect(boton).toHaveFocus()
+    // El borrado por antigüedad no se enlaza (ADR 0014).
+    expect(screen.queryByRole('link', { name: 'vieja.pdf' })).not.toBeInTheDocument()
+    expect(screen.getByText(/vieja\.pdf \(eliminado por antigüedad/)).toBeInTheDocument()
+  })
+
   it('revisa la oferta con importes en formato español', async () => {
     const revisada = { ...OFERTA, importe_sin_iva: '1250.50', fecha_entrega_estimada: '2026-11-19', revisada: true, avisos: [] }
     simularApi([
@@ -332,7 +374,7 @@ describe('SeccionOfertas', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Revisar la oferta de Acme' }))
     expect(screen.getByRole('group', { name: 'Otras condiciones' })).toBeInTheDocument()
     expect(screen.getByLabelText('Qué dice la oferta: Incoterm / condiciones de entrega')).toHaveValue('FCA Barcelona')
-    expect(screen.getByLabelText('Información adicional (garantía…)')).toHaveValue('Garantía de 12 meses')
+    expect(screen.getByLabelText('Información adicional')).toHaveValue('Garantía de 12 meses')
     fireEvent.change(screen.getByLabelText('Estado: Embalaje'), { target: { value: 'no_incluido' } })
     fireEvent.change(screen.getByLabelText('Qué dice la oferta: Embalaje'), { target: { value: ' 35 € por palé ' } })
     expect(await problemasDeAccesibilidad()).toEqual([])
@@ -344,6 +386,170 @@ describe('SeccionOfertas', () => {
       embalaje: { estado: 'no_incluido', texto: '35 € por palé' },
       incoterm: { estado: 'especificado', texto: 'FCA Barcelona' },
     })
+  })
+
+  it('edita, añade y quita las condiciones nuevas que ha detectado la IA (ADR 0020)', async () => {
+    const conNuevas = {
+      ...OFERTA,
+      condiciones: [
+        { clave: 'embalaje', nombre: 'Embalaje', estado: 'no_especificado', texto: null, fija: true },
+        { clave: 'garantia', nombre: 'Garantía', estado: 'especificado', texto: '12 meses', fija: false },
+        { clave: 'certificados', nombre: 'Certificados', estado: 'incluido', texto: null, fija: false },
+      ],
+    }
+    simularApi([
+      ['GET', '/api/necesidades/7/ofertas', () => respuestaJson([conNuevas])],
+      ['PATCH', '/api/necesidades/7/ofertas/30', () => respuestaJson(conNuevas)],
+    ])
+    render(
+      <main>
+        <SeccionOfertas necesidad={NECESIDAD} onActualizada={vi.fn()} />
+      </main>,
+    )
+    fireEvent.click(await screen.findByRole('button', { name: 'Revisar la oferta de Acme' }))
+    expect(screen.getByLabelText('Nombre de la condición nueva 1')).toHaveValue('Garantía')
+    expect(screen.getByLabelText('Qué dice la oferta: condición nueva 1')).toHaveValue('12 meses')
+    expect(screen.getByLabelText('Estado de la condición nueva 2')).toHaveValue('incluido')
+    fireEvent.change(screen.getByLabelText('Nombre de la condición nueva 1'), { target: { value: ' Garantía del equipo ' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Quitar la condición nueva 2' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Añadir otra condición' }))
+    // Sin nombre no se puede guardar.
+    fireEvent.click(screen.getByRole('button', { name: 'Guardar sin revisar' }))
+    expect(await screen.findByText('Cada condición nueva necesita un nombre con letras o números.')).toBeInTheDocument()
+    expect(llamada('PATCH', '/api/necesidades/7/ofertas/30')).toBeUndefined()
+    fireEvent.change(screen.getByLabelText('Nombre de la condición nueva 2'), { target: { value: 'Plazo de pago' } })
+    fireEvent.change(screen.getByLabelText('Qué dice la oferta: condición nueva 2'), { target: { value: '60 días' } })
+    expect(await problemasDeAccesibilidad()).toEqual([])
+    fireEvent.click(screen.getByRole('button', { name: 'Guardar sin revisar' }))
+
+    await vi.waitFor(() => expect(llamada('PATCH', '/api/necesidades/7/ofertas/30')).toBeDefined())
+    const cuerpo = JSON.parse(llamada('PATCH', '/api/necesidades/7/ofertas/30')[1].body)
+    expect(cuerpo.otras).toBeUndefined()
+    expect(cuerpo.condiciones).toEqual({
+      embalaje: { estado: 'no_especificado', texto: null },
+      garantia: { estado: 'no_especificado' },
+      certificados: { estado: 'no_especificado' },
+      'nueva-0': { nombre: 'Garantía del equipo', estado: 'especificado', texto: '12 meses' },
+      'nueva-1': { nombre: 'Plazo de pago', estado: 'especificado', texto: '60 días' },
+    })
+  })
+
+  it('una condición nueva que no dice nada no se guarda: hay que decir algo o quitarla (ADR 0020)', async () => {
+    simularApi([['GET', '/api/necesidades/7/ofertas', () => respuestaJson([{ ...OFERTA, condiciones: [{ clave: 'embalaje', nombre: 'Embalaje', estado: 'no_especificado', texto: null, fija: true }] }])]])
+    render(<SeccionOfertas necesidad={NECESIDAD} onActualizada={vi.fn()} />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Revisar la oferta de Acme' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Añadir otra condición' }))
+    fireEvent.change(screen.getByLabelText('Nombre de la condición nueva 1'), { target: { value: 'Garantía' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Guardar sin revisar' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('Cada condición nueva tiene que decir algo')
+    expect(llamada('PATCH', '/api/necesidades/7/ofertas/30')).toBeUndefined()
+  })
+
+  // Condiciones nuevas que se perderían sin avisar, foco y campos marcados.
+  const CON_UNA_FIJA = {
+    ...OFERTA,
+    condiciones: [
+      { clave: 'embalaje', nombre: 'Embalaje', estado: 'no_especificado', texto: null, fija: true },
+      { clave: 'validez', nombre: 'Validez de la oferta', estado: 'no_especificado', texto: null, fija: true },
+    ],
+  }
+  async function editorConNuevas(nombres, patch = () => respuestaJson(CON_UNA_FIJA)) {
+    simularApi([
+      ['GET', '/api/necesidades/7/ofertas', () => respuestaJson([CON_UNA_FIJA])],
+      ['PATCH', '/api/necesidades/7/ofertas/30', patch],
+    ])
+    render(
+      <main>
+        <SeccionOfertas necesidad={NECESIDAD} onActualizada={vi.fn()} />
+      </main>,
+    )
+    fireEvent.click(await screen.findByRole('button', { name: 'Revisar la oferta de Acme' }))
+    nombres.forEach((nombre, i) => {
+      fireEvent.click(screen.getByRole('button', { name: 'Añadir otra condición' }))
+      fireEvent.change(screen.getByLabelText(`Nombre de la condición nueva ${i + 1}`), { target: { value: nombre } })
+      fireEvent.change(screen.getByLabelText(`Qué dice la oferta: condición nueva ${i + 1}`), { target: { value: 'Sí' } })
+    })
+  }
+
+  it.each([
+    [['€'], 'letras o números', 1],
+    [['Garantía', 'garantia'], 'repetida', 2],
+    [['Validez de la oferta'], 'ya es una de las condiciones', 1],
+  ])('no guarda una condición nueva que se perdería: %j', async (nombres, mensaje, fila) => {
+    await editorConNuevas(nombres)
+    fireEvent.click(screen.getByRole('button', { name: 'Guardar sin revisar' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent(mensaje)
+    expect(screen.getByLabelText(`Nombre de la condición nueva ${fila}`)).toHaveAttribute('aria-invalid', 'true')
+    expect(llamada('PATCH', '/api/necesidades/7/ofertas/30')).toBeUndefined()
+  })
+
+  it('un nombre en otro alfabeto sí se guarda', async () => {
+    await editorConNuevas(['Гарантия'])
+    fireEvent.click(screen.getByRole('button', { name: 'Guardar sin revisar' }))
+    await vi.waitFor(() => expect(llamada('PATCH', '/api/necesidades/7/ofertas/30')).toBeDefined())
+  })
+
+  it('como mucho 20 condiciones nuevas', async () => {
+    await editorConNuevas(Array.from({ length: 20 }, (_, i) => `Condición ${i + 1}`))
+    expect(screen.getByRole('button', { name: 'Añadir otra condición' })).toBeDisabled()
+    expect(screen.getByText('Como mucho 20 condiciones nuevas.')).toBeInTheDocument()
+  })
+
+  it('al quitar una condición nueva, el foco va a «Añadir otra condición»', async () => {
+    await editorConNuevas(['Garantía'])
+    fireEvent.click(screen.getByRole('button', { name: 'Quitar la condición nueva 1' }))
+    expect(screen.getByRole('button', { name: 'Añadir otra condición' })).toHaveFocus()
+  })
+
+  it('si una condición nueva no dice nada, se marca su estado', async () => {
+    await editorConNuevas(['Garantía'])
+    fireEvent.change(screen.getByLabelText('Qué dice la oferta: condición nueva 1'), { target: { value: '' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Guardar sin revisar' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('tiene que decir algo')
+    expect(screen.getByLabelText('Estado de la condición nueva 1')).toHaveAttribute('aria-invalid', 'true')
+    expect(screen.getByLabelText('Qué dice la oferta: condición nueva 1')).toHaveAttribute('aria-invalid', 'true')
+    expect(await problemasDeAccesibilidad()).toEqual([])
+  })
+
+  it('si el servidor rechaza las condiciones nuevas, se ve por qué', async () => {
+    const mensaje = 'La condición «Masse» está repetida: déjala una sola vez.'
+    await editorConNuevas(['Garantía'], () =>
+      respuestaJson({ error: 'datos_no_validos', mensaje, detalles: { campo: 'condiciones' } }, 400),
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Guardar sin revisar' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent(mensaje)
+  })
+
+  it('«Maße» y «Masse» son la misma condición, como en el servidor', () => {
+    expect(claveCondicion('Maße')).toBe(claveCondicion('Masse'))
+  })
+
+  it('al quitar la fila con el error, el error no pasa a la siguiente', async () => {
+    await editorConNuevas(['Garantía', '', 'Certificados'])
+    fireEvent.click(screen.getByRole('button', { name: 'Guardar sin revisar' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('letras o números')
+    fireEvent.click(screen.getByRole('button', { name: 'Quitar la condición nueva 2' }))
+    expect(screen.getByLabelText('Nombre de la condición nueva 2')).toHaveValue('Certificados')
+    expect(screen.getByLabelText('Nombre de la condición nueva 2')).not.toHaveAttribute('aria-invalid', 'true')
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
+
+  it('con 20 condiciones, al quitar una el foco va a «Añadir otra condición»', async () => {
+    await editorConNuevas(Array.from({ length: 20 }, (_, i) => `Condición ${i + 1}`))
+    fireEvent.click(screen.getByRole('button', { name: 'Quitar la condición nueva 5' }))
+    await vi.waitFor(() => expect(screen.getByRole('button', { name: 'Añadir otra condición' })).toHaveFocus())
+  })
+
+  it('las condiciones nuevas de la comparativa, en el mismo orden que da el servidor', () => {
+    const nueva = (nombre) => ({ clave: nombre, nombre, estado: 'incluido', texto: null, fija: false })
+    const filas = condicionesMencionadas([{ condiciones: ['Nube', 'Ñandú', 'Anticipo', 'Año de fabricación'].map(nueva) }])
+    expect(filas.map((f) => f.nombre)).toEqual(['Año de fabricación', 'Anticipo', 'Ñandú', 'Nube'])
+  })
+
+  it('las condiciones nuevas de la comparativa, por nombre sin tener en cuenta las tildes', () => {
+    const nueva = (nombre) => ({ clave: nombre, nombre, estado: 'incluido', texto: null, fija: false })
+    const filas = condicionesMencionadas([{ condiciones: [nueva('Zona')] }, { condiciones: [nueva('Ámbito'), nueva('Zona')] }])
+    expect(filas.map((f) => f.nombre)).toEqual(['Ámbito', 'Zona'])
   })
 
   it('al guardar y dar por revisada, solo se cierra el editor y la pantalla vuelve a esa oferta', async () => {
@@ -572,6 +778,13 @@ describe('SeccionOfertas', () => {
     expect(screen.queryByRole('button', { name: 'Actualizar comparación' })).not.toBeInTheDocument()
   })
 
+  it('con varias ofertas sin analizar, el texto va en plural', async () => {
+    const otra = { ...OFERTA, id: 31, proveedor: { id: 3, nombre: 'Beta', email: 'beta@x.test' }, sin_analizar: true }
+    simularApi([['GET', '/api/necesidades/7/ofertas', () => respuestaJson([{ ...OFERTA, sin_analizar: true }, otra])]])
+    render(<SeccionOfertas necesidad={{ ...NECESIDAD, estado: 'en_evaluacion' }} onActualizada={vi.fn()} />)
+    expect(await screen.findByText('Hay 2 ofertas sin analizar.')).toBeInTheDocument()
+  })
+
   it('en «En evaluación», analiza las ofertas que llegan después sin pedir quién', async () => {
     simularApi([
       ['GET', '/api/necesidades/7/ofertas', () => respuestaJson([{ ...OFERTA, sin_analizar: true }])],
@@ -582,7 +795,7 @@ describe('SeccionOfertas', () => {
       ],
     ])
     render(<SeccionOfertas necesidad={{ ...NECESIDAD, estado: 'en_evaluacion' }} onActualizada={vi.fn()} />)
-    expect(await screen.findByText(/Hay 1 oferta sin analizar/)).toBeInTheDocument()
+    expect(await screen.findByText('Hay 1 oferta sin analizar.')).toBeInTheDocument()
     expect(screen.queryByLabelText('Quién pasa a evaluación')).not.toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Analizar las nuevas y volver a comparar' }))
     await vi.waitFor(() => expect(llamada('POST', '/api/necesidades/7/evaluacion')).toBeDefined())
@@ -637,7 +850,7 @@ describe('SeccionOfertas', () => {
     render(<SeccionOfertas necesidad={NECESIDAD} onActualizada={vi.fn()} />)
     await screen.findByRole('option', { name: 'Ana Prueba' })
     fireEvent.click(screen.getByRole('button', { name: 'Analizar y comparar' }))
-    expect(await screen.findByRole('button', { name: 'Analizando con la IA…' })).toBeDisabled()
+    expect(await screen.findByRole('button', { name: 'Cargando…' })).toBeDisabled()
     expect(screen.getByRole('button', { name: 'Borrar la oferta de Acme' })).toBeDisabled()
     expect(screen.getByLabelText('Quién pasa a evaluación')).toBeDisabled()
   })
@@ -750,6 +963,8 @@ describe('SeccionOfertas', () => {
       condiciones: [
         { clave: 'incoterm', nombre: 'Incoterm / condiciones de entrega', estado: 'especificado', texto: 'FCA Barcelona' },
         { clave: 'transporte', nombre: 'Transporte', estado: 'no_especificado', texto: null },
+        { clave: 'embalaje', nombre: 'Embalaje', estado: 'no_especificado', texto: null },
+        { clave: 'garantia', nombre: 'Garantía', estado: 'especificado', texto: '2 años', fija: false },
       ],
       otros: 'Garantía de 12 meses',
     }
@@ -786,10 +1001,14 @@ describe('SeccionOfertas', () => {
       'Condiciones de pago',
       'Incoterm / condiciones de entrega',
       'Transporte',
+      'Garantía',
       'Información adicional',
       'Elegir',
     ])
+    // Sin filas vacías: el embalaje no lo menciona ninguna oferta (ADR 0020).
+    expect(within(tabla).queryByRole('rowheader', { name: 'Embalaje' })).not.toBeInTheDocument()
     const celdas = (nombre) => within(within(tabla).getByRole('rowheader', { name: nombre }).closest('tr')).getAllByRole('cell')
+    expect(celdas('Garantía').map((c) => c.textContent)).toEqual(['No especificado', '2 años'])
     // Las condiciones van en su apartado y no se destacan.
     expect(within(tabla).getByRole('columnheader', { name: 'Otras condiciones' })).toBeInTheDocument()
     expect(celdas('Incoterm / condiciones de entrega').map((c) => c.textContent)).toEqual(['No especificado', 'FCA Barcelona'])
@@ -805,7 +1024,7 @@ describe('SeccionOfertas', () => {
     expect(entregaBeta).toHaveTextContent('Peor')
     expect(entregaAcme).toHaveTextContent('Mejor')
     for (const celda of celdas('Retrasos del proveedor')) expect(celda).not.toHaveTextContent(/Mejor|Peor/)
-    expect(screen.getByText(/En verde, el mejor valor; en rojo, el peor \(el precio, solo si todas las ofertas están en la misma moneda\)/)).toBeInTheDocument()
+    expect(screen.getByText('En verde, el mejor valor; en rojo, el peor.')).toBeInTheDocument()
     // Todas las celdas de una columna llevan el mismo margen, marcadas o no.
     for (const celda of [...celdas('Importe sin IVA'), ...celdas('Condiciones de pago')]) expect(celda).toHaveClass('pl-2')
     expect(await problemasDeAccesibilidad()).toEqual([])
@@ -854,10 +1073,9 @@ describe('SeccionOfertas', () => {
     render(<SeccionOfertas necesidad={{ ...NECESIDAD, estado: 'en_evaluacion' }} onActualizada={vi.fn()} />)
     await screen.findByRole('table')
     expect(screen.queryByText(/En verde/)).not.toBeInTheDocument()
-    expect(screen.getByText('La aplicación no elige proveedor.')).toBeInTheDocument()
   })
 
-  it('sin todas revisadas no hay marcas y se explica cuándo salen', async () => {
+  it('sin todas revisadas no hay marcas ni leyenda (dice que falta revisarlas)', async () => {
     const leida = { ...OFERTA, importe_sin_iva: '1000', destacados: { importe: null, entrega: null, retrasos: null } }
     simularApi([
       ['GET', '/api/necesidades/7/ofertas', () => respuestaJson([leida])],
@@ -866,7 +1084,46 @@ describe('SeccionOfertas', () => {
     render(<SeccionOfertas necesidad={{ ...NECESIDAD, estado: 'en_evaluacion' }} onActualizada={vi.fn()} />)
     const tabla = await screen.findByRole('table')
     expect(within(tabla).queryByText(/^(Mejor|Peor)$/)).not.toBeInTheDocument()
-    expect(screen.getByText(/se marcan cuando estén revisadas todas las ofertas/)).toBeInTheDocument()
+    expect(screen.queryByText(/En verde/)).not.toBeInTheDocument()
+    expect(screen.getByText(/Para elegir una oferta, revisa antes todas/)).toBeInTheDocument()
+  })
+
+  it('con una oferta sin revisar no sale la leyenda aunque haya marcas', async () => {
+    const marcada = { ...OFERTA, importe_sin_iva: '900', revisada: true, destacados: { importe: 'mejor', entrega: null, retrasos: null } }
+    const otra = {
+      ...OFERTA,
+      id: 31,
+      proveedor: { id: 3, nombre: 'Beta', email: 'beta@x.test' },
+      importe_sin_iva: '1000',
+      destacados: { importe: 'peor', entrega: null, retrasos: null },
+    }
+    simularApi([
+      ['GET', '/api/necesidades/7/ofertas', () => respuestaJson([marcada, otra])],
+      ['GET', '/api/necesidades/7/comparativa', () => respuestaJson([marcada, otra])],
+    ])
+    render(<SeccionOfertas necesidad={{ ...NECESIDAD, estado: 'en_evaluacion' }} onActualizada={vi.fn()} />)
+    expect(await screen.findByText(/Falta:\s*Beta\./)).toBeInTheDocument()
+    expect(screen.queryByText(/En verde/)).not.toBeInTheDocument()
+  })
+
+  it('avisa de que no compara precios si una oferta no tiene moneda y otra sí', async () => {
+    const sinMoneda = { ...OFERTA, moneda: null, importe_sin_iva: '900', revisada: true, destacados: { importe: null, entrega: 'mejor', retrasos: null } }
+    const enEuros = {
+      ...OFERTA,
+      id: 31,
+      proveedor: { id: 3, nombre: 'Beta', email: 'beta@x.test' },
+      importe_sin_iva: '1000',
+      revisada: true,
+      destacados: { importe: null, entrega: 'peor', retrasos: null },
+    }
+    simularApi([
+      ['GET', '/api/necesidades/7/ofertas', () => respuestaJson([sinMoneda, enEuros])],
+      ['GET', '/api/necesidades/7/comparativa', () => respuestaJson([sinMoneda, enEuros])],
+    ])
+    render(<SeccionOfertas necesidad={{ ...NECESIDAD, estado: 'en_evaluacion' }} onActualizada={vi.fn()} />)
+    expect(
+      await screen.findByText('Acme no tiene moneda: ReMate no compara precios. Pónsela en «Revisar».'),
+    ).toBeInTheDocument()
   })
 
   it('la comparativa muestra el histórico de retrasos de cada proveedor', async () => {
@@ -914,7 +1171,7 @@ describe('SeccionOfertas', () => {
     expect(fila).toHaveTextContent('01.10.2026: Llegó mojado.')
     expect(fila).not.toHaveTextContent('Faltaba una pieza.')
     expect(within(fila).getByRole('link', { name: /Ver los 3 comentarios/ })).toHaveAttribute('href', '/proveedores/2/retrasos')
-    // Probador: los saltos de línea del comentario se respetan.
+    // Los saltos de línea del comentario se respetan.
     expect(within(fila).getByText('Embalaje roto.').closest('li')).toHaveClass('whitespace-pre-line')
   })
 })

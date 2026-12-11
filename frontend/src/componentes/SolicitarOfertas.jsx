@@ -10,6 +10,8 @@ import { anadirAdjuntos, generarSolicitud, prepararSolicitud, urlSolicitudEml } 
 import { useFocoDeVuelta } from '../foco.js'
 import { usePeticionarios } from '../usePeticionarios.js'
 import Campo, { claseEntrada, claseBoton } from './Campo.jsx'
+import CuerpoPorIdioma from './CuerpoPorIdioma.jsx'
+import ElegirProveedores from './ElegirProveedores.jsx'
 import SelectorArchivo from './SelectorArchivo.jsx'
 
 const MAX_ADJUNTO = 25 * 1024 * 1024
@@ -35,6 +37,8 @@ export default function SolicitarOfertas({ necesidad, onActualizada }) {
   const [cuerpo, setCuerpo] = useState('')
   const [errores, setErrores] = useState({})
   const [ocupado, setOcupado] = useState(false)
+  // Se prepara la otra pestaña de idioma del correo: no se genera ni se vuelve atrás.
+  const [cargandoIdioma, setCargandoIdioma] = useState(false)
   const [recargas, setRecargas] = useState(0)
 
   // Proveedor nuevo («Otro», flujo 3a).
@@ -171,19 +175,13 @@ export default function SolicitarOfertas({ necesidad, onActualizada }) {
 
       <fieldset className="mb-5" aria-describedby={errores.proveedores ? 'error-proveedores' : undefined}>
         <legend className="mb-2 text-sm font-medium">Proveedores (irán en copia oculta)</legend>
-        <div className="grid gap-1 sm:grid-cols-2">
-          {proveedores.map((p) => (
-            <label key={p.id} className="flex items-center gap-2 text-sm">
-              <input
-                type="checkbox"
-                checked={elegidos.includes(p.id)}
-                disabled={Boolean(borrador)}
-                onChange={() => alternar(elegidos, setElegidos, p.id)}
-              />
-              {p.nombre} <span className="text-slate-600">({p.email})</span>
-            </label>
-          ))}
-        </div>
+        {/* Con filtro por etiquetas y buscador. */}
+        <ElegirProveedores
+          proveedores={proveedores}
+          elegidos={elegidos}
+          deshabilitado={Boolean(borrador)}
+          onAlternar={(id) => alternar(elegidos, setElegidos, id)}
+        />
         {!borrador && (
           <button type="button" className="mt-2 text-sm text-marca-acento hover:underline" onClick={() => setVerOtro(!verOtro)}>
             Otro proveedor…
@@ -310,27 +308,27 @@ export default function SolicitarOfertas({ necesidad, onActualizada }) {
         </div>
       ) : (
         <div className="grid gap-4">
-          {borrador.avisos.length > 0 && (
-            <ul role="status" className="rounded bg-amber-50 px-4 py-2 text-sm text-amber-900">
-              {borrador.avisos.map((aviso) => (
-                <li key={aviso}>{aviso}</li>
-              ))}
-            </ul>
-          )}
           <p className="text-sm">
             <span className="font-medium">Asunto:</span> {borrador.asunto}
           </p>
-          <Campo etiqueta="Cuerpo del correo (revísalo y edítalo si hace falta)" error={errores.cuerpo}>
-            {(props) => (
-              // Al pasar a revisar el correo, el foco va al cuerpo.
-              <textarea {...props} autoFocus rows={16} className={`${claseEntrada} font-mono`} value={cuerpo} onChange={(e) => setCuerpo(e.target.value)} />
-            )}
-          </Campo>
+          {/* Al pasar a revisar el correo, el foco va al cuerpo. Pestaña «Inglés»: la IA lo
+              prepara en inglés con los mismos adjuntos. */}
+          <CuerpoPorIdioma
+            inicial={borrador}
+            preparar={(idioma) => prepararSolicitud(necesidad.id, adjuntoIds, idioma)}
+            onCambio={(c) => setCuerpo(c.cuerpo)}
+            onCargando={setCargandoIdioma}
+            etiqueta="Cuerpo del correo (revísalo y edítalo si hace falta)"
+            error={errores.cuerpo}
+            filas={16}
+            className="font-mono"
+            autoFocus
+          />
           <div className="flex gap-4">
-            <button type="button" className={claseBoton} disabled={ocupado} onClick={generar}>
+            <button type="button" className={claseBoton} disabled={ocupado || cargandoIdioma} onClick={generar}>
               {ocupado ? 'Generando…' : 'Generar solicitud'}
             </button>
-            <button type="button" className="text-sm text-slate-700 hover:underline disabled:opacity-50" disabled={ocupado} onClick={() => setBorrador(null)}>
+            <button type="button" className="text-sm text-slate-700 hover:underline disabled:opacity-50" disabled={ocupado || cargandoIdioma} onClick={() => setBorrador(null)}>
               Volver a elegir
             </button>
           </div>

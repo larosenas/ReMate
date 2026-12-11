@@ -8,7 +8,17 @@ export const ESTADOS = {
   pendiente_entrega: 'Pendiente entrega',
   entregado: 'Entregado',
   cancelada: 'Cancelada',
+  // ADR 0017: repartida entre varios proveedores; sigue en sus partes.
+  repartida: 'Repartida',
 }
+
+// Estados en los que la necesidad ya no avanza.
+export const CERRADOS = ['entregado', 'cancelada', 'repartida']
+
+// ADR 0017: una repartida con todas sus partes cerradas se ve como una
+// sola necesidad cerrada, «Entregado y repartido» (o «Cancelada y repartida» si se cancelaron
+// todas). En la base de datos sigue «repartida»; el texto lo da la API (`estado_texto`).
+export const estadoVisible = (necesidad) => necesidad.reparto_cerrado ?? necesidad.estado
 
 // Los 7 pasos del proceso (docs/diseno/estados-necesidad.md) y el estado al que lleva cada uno.
 export const PASOS = [

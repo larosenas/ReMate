@@ -37,6 +37,20 @@ entity "AvisadoPedidoSap" as avisado {
   motivo_eliminacion
 }
 
+entity "Etiqueta" as etiqueta {
+  * id
+  --
+  * nombre
+  * clave <<única: sin mayúsculas ni tildes>>
+  * color (de una paleta)
+  * creado_en
+}
+
+entity "ProveedorEtiqueta" as proveedor_etiqueta {
+  * proveedor_id <<FK>>
+  * etiqueta_id <<FK>>
+}
+
 entity "Proveedor" as proveedor {
   * id
   --
@@ -51,7 +65,8 @@ entity "Proveedor" as proveedor {
 entity "Necesidad" as necesidad {
   * id
   --
-  * codigo <<único, AAAAMMDDNN>>
+  * codigo <<único, AAAAMMDDNN o AAAAMMDDNN-A>>
+  necesidad_origen_id <<FK, ADR 0017>>
   * titulo
   * proyecto
   * descripcion
@@ -93,7 +108,7 @@ entity "Oferta" as oferta {
   plazo_entrega_texto (tal cual)
   fecha_entrega_estimada
   condiciones_pago
-  condiciones (JSON: 9 condiciones con estado y texto)
+  condiciones (JSON: 9 condiciones con estado y texto\n y las nuevas con su nombre, ADR 0020)
   otros (información adicional)
   datos_ia (JSON)
   * revisada
@@ -109,6 +124,7 @@ entity "LineaOferta" as linea {
   * cantidad (decimal)
   * precio_unitario (sin IVA)
   fecha_entrega
+  pieza (para comparar al repartir, ADR 0019)
 }
 
 entity "Adjunto" as adjunto {
@@ -145,6 +161,16 @@ entity "CambioEstado" as cambio {
   estado_anterior
   * estado_nuevo
   * peticionario_id <<FK>>
+  * cambiado_en
+}
+
+entity "CambioDatos" as cambio_datos {
+  * id
+  --
+  * necesidad_id <<FK>>
+  * peticionario_id <<FK>>
+  * que (descripción, adjuntos, proveedores)
+  detalle
   * cambiado_en
 }
 
@@ -186,12 +212,17 @@ peticionario ||--o{ cambio : "lo hace"
 peticionario ||--o{ retraso : "lo registra"
 necesidad ||--o{ cambio_peticionario : "pasa a otro"
 peticionario ||--o{ cambio_peticionario
+necesidad |o--o{ necesidad : "se reparte en"
+proveedor ||--o{ proveedor_etiqueta : "lleva"
+etiqueta ||--o{ proveedor_etiqueta
+necesidad ||--o{ cambio_datos : "se edita"
+peticionario ||--o{ cambio_datos
 
 note bottom of necesidad
   estado: Necesidad creada, En cotización,
   En evaluación, Pendiente solicitud SAP,
   Pendiente pedido SAP, Pendiente entrega, Entregado,
-  Cancelada
+  Cancelada, Repartida (ADR 0017)
 end note
 
 @enduml

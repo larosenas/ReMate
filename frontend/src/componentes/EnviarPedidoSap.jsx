@@ -7,6 +7,7 @@ import { enviarPedido, leerNumeroPedido, obtenerPropuestaPedido, prepararCorreoP
 import { fechaHora } from '../formatos.js'
 import { usePeticionarios } from '../usePeticionarios.js'
 import Campo, { claseEntrada, claseBoton } from './Campo.jsx'
+import CuerpoPorIdioma from './CuerpoPorIdioma.jsx'
 import SelectorArchivo, { ArchivosElegidos } from './SelectorArchivo.jsx'
 
 const ORIGEN = {
@@ -32,6 +33,8 @@ export default function EnviarPedidoSap({ necesidad, onEnviado }) {
   )
   const [errores, setErrores] = useState({})
   const [ocupado, setOcupado] = useState(false)
+  // Se prepara la otra pestaña de idioma del correo: no se genera ni se vuelve a los datos.
+  const [cargandoIdioma, setCargandoIdioma] = useState(false)
 
   useEffect(() => {
     let vigente = true
@@ -130,8 +133,8 @@ export default function EnviarPedidoSap({ necesidad, onEnviado }) {
       )}
       {necesidad.aviso_pedido_sap_en ? (
         <p className="text-sm text-slate-600">
-          Se ha avisado a los avisados del pedido SAP (último aviso: {fechaHora(necesidad.aviso_pedido_sap_en)}). Mientras
-          el pedido no se envíe al proveedor, se les recuerda cada semana.
+          Último aviso a los avisados del pedido SAP: {fechaHora(necesidad.aviso_pedido_sap_en)}. Se repite cada semana
+          hasta que se envíe el pedido.
         </p>
       ) : (
         <p role="status" className="rounded border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900">
@@ -141,8 +144,7 @@ export default function EnviarPedidoSap({ necesidad, onEnviado }) {
       )}
       {propuesta && (
         <p className="text-sm text-slate-700">
-          Cuando SAP apruebe el pedido, súbelo aquí. Se preparará el correo a {propuesta.proveedor} ({propuesta.para})
-          con el pedido adjunto.
+          El correo con el pedido irá a {propuesta.proveedor} ({propuesta.para}).
         </p>
       )}
 
@@ -208,11 +210,16 @@ export default function EnviarPedidoSap({ necesidad, onEnviado }) {
               <span className="font-medium">Adjunto:</span> {pedido.name}
             </p>
           </div>
-          <Campo etiqueta="Cuerpo del correo" error={errores.cuerpo_correo}>
-            {(props) => (
-              <textarea {...props} rows={10} className={claseEntrada} value={correo.cuerpo} onChange={(e) => setCorreo({ ...correo, cuerpo: e.target.value })} />
-            )}
-          </Campo>
+          {/* Pestaña «Inglés»: la misma plantilla en inglés. */}
+          <CuerpoPorIdioma
+            inicial={correo}
+            preparar={(idioma) => prepararCorreoPedido(necesidad.id, { numeroOferta, numeroPedido, idioma })}
+            onCambio={(c) => setCorreo((actual) => actual && { ...actual, cuerpo: c.cuerpo })}
+            onCargando={setCargandoIdioma}
+            etiqueta="Cuerpo del correo"
+            error={errores.cuerpo_correo}
+            filas={10}
+          />
           <div className="grid gap-4 sm:grid-cols-2">
             <Campo etiqueta="Quién lo envía">
               {(props) => (
@@ -227,10 +234,10 @@ export default function EnviarPedidoSap({ necesidad, onEnviado }) {
             </Campo>
           </div>
           <div className="flex flex-wrap items-center gap-4">
-            <button type="button" className={claseBoton} disabled={ocupado} onClick={generar}>
+            <button type="button" className={claseBoton} disabled={ocupado || cargandoIdioma} onClick={generar}>
               {ocupado ? 'Generando…' : 'Generar el .eml'}
             </button>
-            <button type="button" className="text-sm text-slate-700 hover:underline" onClick={() => setCorreo(null)}>
+            <button type="button" className="text-sm text-slate-700 hover:underline disabled:opacity-50" disabled={cargandoIdioma} onClick={() => setCorreo(null)}>
               Cambiar los datos
             </button>
           </div>

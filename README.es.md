@@ -9,7 +9,7 @@ ReMate es una aplicación web que desarrollé en solitario durante mis práctica
 
 La hice de principio a fin: análisis de requisitos, diseño, desarrollo, pruebas, despliegue y documentación.
 
-**788** pruebas de backend y **199** de frontend · **92 %** de cobertura en el backend · **10** casos de uso · **16** registros de decisiones de arquitectura
+**1057** pruebas de backend y **297** de frontend · **93 %** de cobertura en el backend · **10** casos de uso · **20** registros de decisiones de arquitectura
 
 Sustituye un proceso hecho con correos, hojas de cálculo y memoria por un único flujo guiado de siete pasos. La IA lee las ofertas de los proveedores y redacta correos, pero **la IA solo propone: el ingeniero revisa los datos y elige el proveedor.**
 
@@ -22,7 +22,7 @@ Cada compra (una *necesidad*) pasa por siete pasos, y su estado se ve siempre en
 1. **Necesidad.** El ingeniero anota qué hace falta, para qué proyecto y quién lo pide, y adjunta planos o fotos. ReMate le asigna un código (`AAAAMMDDNN`).
 2. **Solicitud de ofertas.** El ingeniero elige los proveedores de la lista. ReMate prepara un correo listo para enviar (`.eml`), con los proveedores en copia oculta y los adjuntos, para abrirlo y enviarlo desde el programa de correo de siempre.
 3. **Ofertas.** Se suben las respuestas de los proveedores (`.eml` o `.msg` de Outlook, con adjuntos en PDF, Word o Excel). La IA extrae el número de oferta, los precios, el plazo de entrega y las condiciones de pago, y el ingeniero los revisa. Si falta algún dato, la IA redacta un correo para pedírselo al proveedor. Después, ReMate monta la comparativa: precio sin IVA, plazo, condiciones y retrasos anteriores del proveedor, con el mejor y el peor valor marcados.
-4. **Adjudicación.** El ingeniero elige un proveedor. ReMate prepara el texto y la tabla de líneas para la solicitud de pedido en el ERP (SAP), y el correo para el proveedor elegido.
+4. **Adjudicación.** El ingeniero elige un proveedor. ReMate prepara el texto y la tabla de líneas para la solicitud de pedido en el ERP (SAP), y el correo para el proveedor elegido. Si conviene comprar cada pieza a un proveedor distinto, la necesidad se reparte: la IA agrupa por pieza las líneas de todas las ofertas, el ingeniero elige qué línea va a cada proveedor y cada parte sigue sola el resto de pasos. Los proveedores no elegidos pueden recibir un correo con el motivo (precio en porcentaje, entrega en días), sin datos de la oferta elegida.
 5. **Pedido en el ERP.** El ingeniero confirma que el pedido ya está en el ERP y fija la fecha de entrega prevista. Las personas que deben enterarse reciben un correo.
 6. **Pedido al proveedor.** El ingeniero adjunta el pedido oficial y ReMate prepara el correo para el proveedor, vinculado a su número de oferta.
 7. **Entrega.** Los retrasos se registran con su motivo. Una semana antes de la fecha prevista, el peticionario recibe un correo de recordatorio. Cuando llegan las piezas, el ingeniero confirma la entrega y puede dejar un comentario sobre el proveedor.
@@ -42,7 +42,9 @@ Más capturas en el [manual de usuario](documentacion/manual-de-usuario.md). Tod
 ### Además
 
 - Panel con búsqueda y filtros por estado, peticionario, proveedor y fecha, e histórico de retrasos de cada proveedor.
-- Listas de proveedores y peticionarios, que se editan en la aplicación o se cargan desde un CSV.
+- Listas de proveedores y peticionarios, que se editan en la aplicación o se cargan desde un CSV, y etiquetas de colores para filtrar proveedores al pedir ofertas.
+- Todos los correos a proveedores se pueden preparar en español o en inglés.
+- Los archivos de las ofertas (correos, PDF, Word, Excel, imágenes) se ven en la aplicación sin descargarlos, y se bajan todos juntos en un ZIP para adjuntarlos en el ERP.
 - Cada oferta conserva su moneda, sin conversiones.
 - Los archivos de las necesidades cerradas caducan pasado un tiempo, igual que el registro de la aplicación, para que el servidor ocupe poco.
 - Modo admin con contraseña, para la persona responsable de la aplicación.
@@ -107,7 +109,7 @@ npm run build                     # versión de producción en dist/
 
 ## Documentación
 
-- **Usuarios:** [manual de usuario](documentacion/manual-de-usuario.md).
+- **Usuarios:** [manual de usuario](documentacion/manual-de-usuario.md) y [registro de cambios](documentacion/registro-de-cambios.md) de cada versión.
 - **Instalación:** [guía de instalación paso a paso](documentacion/guia-de-instalacion.md) en Windows Server.
 - **Requisitos:** [casos de uso CU-001 a CU-010](docs/casos-de-uso/).
 - **Diseño:** [arquitectura](docs/diseno/arquitectura.md), [API REST](docs/diseno/api.md), [modelo de dominio](docs/diseno/modelo-de-dominio.md), [modelo de datos](docs/diseno/modelo-de-datos.md), [estados de una necesidad](docs/diseno/estados-necesidad.md), [guía de estilo visual](docs/diseno/guia-de-estilo.md) y [comparativa de ORM](docs/diseno/dafo-orm-python.md).

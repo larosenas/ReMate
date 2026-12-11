@@ -4,7 +4,7 @@ import os
 import subprocess
 import sys
 from pathlib import Path
-from unittest.mock import Mock
+from unittest.mock import MagicMock, Mock
 
 import pytest
 
@@ -51,8 +51,9 @@ def test_rechaza_puerto_invalido(entorno, monkeypatch, port):
 
 
 def test_razonamiento_de_la_ia(entorno, monkeypatch):
-    """ADR 0011: «low» si no se indica; se puede bajar desde el .env sin tocar el código."""
-    assert config.cargar_config().ia_razonamiento == "low"
+    """ADR 0011: «medium» si no se indica; se puede cambiar
+    desde el .env sin tocar el código."""
+    assert config.cargar_config().ia_razonamiento == "medium"
     monkeypatch.setenv("IA_RAZONAMIENTO", " Minimal ")
     assert config.cargar_config().ia_razonamiento == "minimal"
 
@@ -73,7 +74,7 @@ def test_rechaza_host_invalido(entorno, monkeypatch, host):
 def test_waitress_recibe_la_configuracion(entorno, monkeypatch):
     monkeypatch.setenv("HOST", "127.0.0.1")
     monkeypatch.setenv("PORT", "8080")
-    crear = Mock(return_value=object())
+    crear = Mock(return_value=MagicMock())
     escuchar = Mock()
     monkeypatch.setattr(servir, "create_app", crear)
     monkeypatch.setattr(servir, "serve", escuchar)

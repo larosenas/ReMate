@@ -37,7 +37,7 @@ Apúntalo fuera del repositorio (son datos del servidor y contraseñas):
 - [ ] La **subred interna** que podrá entrar a ReMate y el perfil del cortafuegos.
 - [ ] El **servidor de correo (SMTP)**: servidor, puerto, cifrado, remitente y usuario (o relé permitido).
 - [ ] Salida a internet desde el servidor hacia la API de OpenAI (`api.openai.com`, HTTPS, 443) y hacia el índice de paquetes de Python para instalar las dependencias.
-- [ ] Una **clave de API de OpenAI** para ReMate. Modelo recomendado: `gpt-5-mini` con `IA_RAZONAMIENTO=low`. La clave solo se escribe en el `.env` del servidor.
+- [ ] Una **clave de API de OpenAI** para ReMate. Modelo recomendado: `gpt-5-mini` con `IA_RAZONAMIENTO=medium`. La clave solo se escribe en el `.env` del servidor.
 - [ ] Copias: destino (mejor fuera del servidor) y una hora en la que no se use ReMate.
 - [ ] Que el antivirus analice en tiempo real `C:\ReMate\archivos` y la carpeta de las copias, y que el destino de las copias esté cifrado (BitLocker o equivalente).
 
@@ -66,7 +66,9 @@ En una carpeta aparte, para no tocar tu copia de trabajo:
 ```powershell
 git clone --branch main <url del repositorio> C:\entrega\ReMate
 cd C:\entrega\ReMate
-git rev-parse HEAD          # apunta este SHA: es la versión que instalas
+git rev-parse HEAD          # apunta este SHA
+Get-Content VERSION         # y esta versión (ADR 0018)
+git describe --tags         # si el repositorio tiene etiquetas: «v» y esa misma versión, sin nada detrás
 ```
 
 Antes de seguir, pasa sobre esa versión las pruebas, los linters y el build del backend y del frontend (ver el [README](../README.es.md#pruebas-y-comprobaciones)). Si alguna comprobación falla, no se instala.
@@ -86,14 +88,15 @@ robocopy "$origen\backend" "$paquete\backend" /E /XD .venv __pycache__ .pytest_c
 robocopy "$origen\scripts" "$paquete\scripts" /E
 robocopy "$origen\frontend\dist" "$paquete\frontend\dist" /E
 New-Item -ItemType Directory -Force -Path "$paquete\documentacion" | Out-Null
-Copy-Item "$origen\.env.example", "$origen\README.md" $paquete
-Copy-Item "$origen\documentacion\guia-de-instalacion.md", "$origen\documentacion\manual-de-usuario.md" "$paquete\documentacion"
-Compress-Archive -Path "$paquete\*" -DestinationPath "C:\entrega\remate-<SHA corto>.zip"
+Copy-Item "$origen\.env.example", "$origen\README.md", "$origen\VERSION" $paquete
+Copy-Item "$origen\documentacion\guia-de-instalacion.md", "$origen\documentacion\manual-de-usuario.md", `
+    "$origen\documentacion\registro-de-cambios.md" "$paquete\documentacion"
+Compress-Archive -Path "$paquete\*" -DestinationPath "C:\entrega\remate-<versión>-<SHA corto>.zip"
 ```
 
 (`robocopy` devuelve códigos del 0 al 7 cuando va bien; 8 o más es un error.)
 
-**Comprueba** que el zip tiene `backend\`, `scripts\`, `frontend\dist\index.html`, `.env.example` y `documentacion\`, y que **no** tiene `.env`, `.git`, `.venv`, `node_modules` ni ningún CSV.
+**Comprueba** que el zip tiene `backend\`, `scripts\`, `frontend\dist\index.html`, `.env.example`, `VERSION` y `documentacion\`, y que **no** tiene `.env`, `.git`, `.venv`, `node_modules` ni ningún CSV.
 
 Lleva el zip al servidor (carpeta compartida, escritorio remoto…).
 
@@ -178,7 +181,7 @@ Cambia estas variables (cada una lleva encima su explicación) y no dejes ningú
 | `FRONTEND_DIST` | vacío |
 | `IA_API_KEY` | la clave de API de OpenAI (vacía: ReMate funciona sin IA y los datos se escriben a mano) |
 | `IA_MODELO` | el modelo de OpenAI, por ejemplo `gpt-5-mini` |
-| `IA_RAZONAMIENTO` | `low` (o vacío, que es lo mismo). Con un valor que no sea `none`, `minimal`, `low`, `medium`, `high`, `xhigh` o `max`, ReMate no arranca |
+| `IA_RAZONAMIENTO` | `medium` (o vacío, que es lo mismo). Con un valor que no sea `none`, `minimal`, `low`, `medium`, `high`, `xhigh` o `max`, ReMate no arranca |
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD`, `SMTP_SECURE`, `SMTP_FROM` | los del servidor de correo |
 | `APP_URL` | **Imprescindible en producción:** la dirección con la que entran los usuarios, por ejemplo `http://<ip_servidor>:2905`. Sirve para el enlace de los correos, y ReMate solo atiende peticiones dirigidas a esa dirección, a `localhost` y a las de `HOSTS_PERMITIDOS` (protección frente a DNS rebinding). Vacía, ReMate arranca, pero los correos van sin enlace y esa protección no se aplica |
 | `HOSTS_PERMITIDOS` | Opcional: otros nombres o IP con los que se entre a ReMate (por ejemplo, el nombre del servidor), separados por comas y sin `http://` ni puerto |
@@ -271,7 +274,7 @@ cd C:\ReMate\app\backend
 
 La consola se queda «colgada» y sin mensajes: es normal. El registro de la aplicación se guarda en la base de datos, tabla `logs` ([ADR 0008](../docs/adr/0008-registro-en-la-base-de-datos.md)); lo que no se puede guardar allí, como un error al arrancar, va a `C:\ReMate\logs\remate.log`. En un navegador del servidor:
 
-1. `http://localhost:2905/api/salud` → **tienes que ver** `{"estado": "ok", "base_de_datos": "ok"}`.
+1. `http://localhost:2905/api/salud` → **tienes que ver** `{"estado": "ok", "base_de_datos": "ok", "version": "<la que instalas>"}`. Si dice `"desconocida"`, falta `VERSION` en `C:\ReMate\app\` (ADR 0018).
 2. `http://localhost:2905` → el panel de ReMate.
 3. `http://localhost:2905/listas` y recarga la página (F5) → sigue apareciendo, con los proveedores y peticionarios del paso 10.
 
@@ -389,7 +392,7 @@ La tarea de copia está deshabilitada a propósito: el script copia primero la b
 
 ### Paso 17. Dejarlo registrado
 
-Fuera del repositorio, anota: el SHA de la versión instalada, la revisión de Alembic, la fecha, quién instala, `C:\ReMate\versiones-instaladas.txt`, el resultado de los pasos 14 a 16 y lo que quede pendiente.
+Fuera del repositorio, anota: la versión y el SHA instalados, la revisión de Alembic, la fecha, quién instala, `C:\ReMate\versiones-instaladas.txt`, el resultado de los pasos 14 a 16 y lo que quede pendiente.
 
 ---
 

@@ -36,8 +36,7 @@ export default function ConfirmarPedidoSap({ necesidad, onConfirmado }) {
     <section className="grid gap-4 rounded-lg border border-t-4 border-slate-200 border-t-marca-acento bg-white p-5 sm:p-6">
       <h2 className="text-2xl font-normal">5. Meter el pedido en SAP</h2>
       <p className="text-sm text-slate-700">
-        Mete en SAP el texto y la tabla de «4. Adjudicación e información para SAP» y confirma aquí la fecha de entrega
-        prevista. Si al meter el pedido ha cambiado la fecha, cámbiala: no cuenta como retraso.
+        Si al meter el pedido ha cambiado la fecha de entrega, cámbiala: no cuenta como retraso.
       </p>
       <div className="grid gap-4 sm:grid-cols-2">
         <Campo etiqueta="Fecha de entrega prevista" error={errores.fecha}>

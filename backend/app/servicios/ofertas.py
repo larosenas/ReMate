@@ -27,7 +27,7 @@ from pathlib import Path
 
 from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, object_session
 
 from app import fechas
 from app.config import Config
@@ -567,6 +567,14 @@ _NOMBRES_IDIOMA = {
 IDIOMAS_EN_ESPANOL = (None, "es", "ca", "va", "gl", "eu")
 
 
+def correo_en_ingles(oferta: Oferta, pedido: str | None = None) -> bool:
+    """Si un correo a este proveedor va en inglés: el idioma que elige el ingeniero en la
+    pestaña del correo («es» o «en») o, si no elige, el del proveedor."""
+    if pedido is not None:
+        return pedido == "en"
+    return idioma(oferta) not in IDIOMAS_EN_ESPANOL
+
+
 def fecha_de_mes(oferta: Oferta) -> bool:
     """La fecha de entrega sale del mes que dio el proveedor, no la dio él. Se reconoce con las
     respuestas guardadas de la IA; si el ingeniero cambia la fecha, ya es la suya."""
@@ -751,6 +759,9 @@ def avisos(oferta: Oferta) -> list[str]:
                 f"({_importe(oferta.importe_sin_iva)}). Compruébalo."
             )
     lista += _fechas_raras(oferta)
+    # ADR 0017: la parte de una oferta cuyo importe no era la suma de sus líneas.
+    if aviso := (oferta.datos_ia or {}).get("aviso_reparto"):
+        lista.append(aviso)
     if oferta.lineas and oferta.importe_sin_iva is not None:
         suma = sum((linea.cantidad * linea.precio_unitario for linea in oferta.lineas), Decimal(0))
         if abs(suma - oferta.importe_sin_iva) > Decimal("0.01"):
@@ -762,7 +773,7 @@ def avisos(oferta: Oferta) -> list[str]:
 
 
 # Lo que se le puede pedir al proveedor; también se le dice a la IA al leer su respuesta.
-def que_falta(oferta: Oferta) -> list[str]:
+def que_falta(oferta: Oferta, vigentes_de_la_necesidad: list[Oferta] | None = None) -> list[str]:
     """Lo que falta en la oferta, dicho como se le pide al proveedor. Vacío si la IA aún no la
     ha leído: sin analizar, que falte todo es lo normal."""
     if pendiente_de_ia(oferta):
@@ -778,10 +789,15 @@ def que_falta(oferta: Oferta) -> list[str]:
         faltan.append("Las condiciones de pago")
     if not oferta.lineas:
         faltan.append("El desglose por partidas (cantidad y precio unitario de cada una)")
+    # Solo las condiciones que alguna otra oferta menciona y esta no: las que nadie menciona no
+    # salen en la comparativa ni se piden (ADR 0020; antes se pedían las nueve).
+    dice = {c["clave"] for c in condiciones.mencionadas([oferta.condiciones])}
     faltan.extend(
         c["nombre"]
-        for c in condiciones.en_orden(oferta.condiciones)
-        if c["estado"] == condiciones.SIN_ESPECIFICAR
+        for c in condiciones.mencionadas(
+            o.condiciones for o in _las_demas(oferta, vigentes_de_la_necesidad)
+        )
+        if c["clave"] not in dice
     )
     return faltan
 
@@ -789,14 +805,31 @@ def que_falta(oferta: Oferta) -> list[str]:
 # --- Acciones --------------------------------------------------------------------------------
 
 
-def _necesidad_con_ofertas(sesion: Session, necesidad_id: int) -> Necesidad | None:
+def _necesidad_con_ofertas(
+    sesion: Session, necesidad_id: int, nuevas: bool = False
+) -> Necesidad | None:
+    """`nuevas`: para subir o leer ofertas, que no se puede en una parte de una necesidad
+    repartida: su oferta viene de la original (ADR 0017)."""
     # Bloqueo de la fila: dos peticiones a la vez no pueden pisarse el estado.
     necesidad = sesion.get(Necesidad, necesidad_id, with_for_update=True, populate_existing=True)
     if necesidad is not None and necesidad.estado not in ESTADOS_CON_OFERTAS:
         raise TransicionNoPermitida(
             "Las ofertas solo se gestionan en «En cotización» o «En evaluación»."
         )
+    if nuevas and necesidad is not None:
+        _no_es_parte(necesidad)
     return necesidad
+
+
+AVISO_PARTE = (
+    "Esta necesidad es una parte de una repartida: su oferta viene de la original y aquí solo se "
+    "corrige y se adjudica."
+)
+
+
+def _no_es_parte(necesidad: Necesidad) -> None:
+    if necesidad.necesidad_origen_id is not None:
+        raise TransicionNoPermitida(AVISO_PARTE)
 
 
 def vigentes(sesion: Session, necesidad_id: int) -> list[Oferta]:
@@ -882,7 +915,7 @@ def _proveedor(
 def leer_correo(sesion: Session, necesidad_id: int, correo: ArchivoSubido) -> dict | None:
     """Paso previo a subir la oferta: lee el correo sin guardar nada y devuelve sus
     adjuntos y el proveedor que reconoce. None si la necesidad no existe."""
-    necesidad = _necesidad_con_ofertas(sesion, necesidad_id)
+    necesidad = _necesidad_con_ofertas(sesion, necesidad_id, nuevas=True)
     if necesidad is None:
         return None
     leido = correos_entrada.leer(correo.nombre, correo.datos)
@@ -976,7 +1009,7 @@ def subir(
 ) -> tuple[Oferta, list[str]] | None:
     """Guarda una oferta nueva (vigente, sin revisar). `adjuntos_correo`: (índice, formato) de
     los adjuntos del correo que se guardan (los de `leer_correo`). Devuelve (oferta, avisos)."""
-    necesidad = _necesidad_con_ofertas(sesion, necesidad_id)
+    necesidad = _necesidad_con_ofertas(sesion, necesidad_id, nuevas=True)
     if necesidad is None:
         return None
     leido, adjuntos, proveedor, solicitados = _preparar_subida(
@@ -1029,7 +1062,7 @@ def anadir_datos_del_proveedor(
     lugar de sustituirla. Sus archivos se guardan en la misma oferta como `respuesta_oferta` y la
     IA lee solo la respuesta, con la lista de lo que faltaba; el código rellena lo que faltaba y
     cambia lo que la respuesta dice distinto, con aviso. Devuelve (oferta, avisos)."""
-    necesidad = _necesidad_con_ofertas(sesion, necesidad_id)
+    necesidad = _necesidad_con_ofertas(sesion, necesidad_id, nuevas=True)
     if necesidad is None:
         return None
     _, adjuntos, proveedor, _ = _preparar_subida(
@@ -1093,11 +1126,18 @@ def actualizar(
             valor = moneda(valor)
         if campo == "condiciones":
             # Solo cambian las que se envían; las demás se quedan como estaban.
-            valor = condiciones.normalizar({**(oferta.condiciones or {}), **(valor or {})})
+            # Sobre las guardadas ya normalizadas: con la clave de hoy aunque se guardaran con
+            # otra.
+            guardadas = condiciones.normalizar(oferta.condiciones)
+            condiciones.validar_enviadas(guardadas, valor or {})
+            valor = condiciones.normalizar({**guardadas, **(valor or {})})
         if isinstance(valor, str):
             valor = valor.strip() or None
         if campo == "importe_sin_iva" and valor is not None and valor < 0:
             raise DatosNoValidos(campo, "Los importes no pueden ser negativos.")
+        if campo == "importe_sin_iva" and valor != oferta.importe_sin_iva and oferta.datos_ia:
+            # Corregido el importe de una parte, su aviso ya no hace falta (ADR 0017).
+            oferta.datos_ia = {k: v for k, v in oferta.datos_ia.items() if k != "aviso_reparto"}
         setattr(oferta, campo, valor)
     # Sin fecha (no enviada o enviada vacía), se calcula a partir del plazo si se entiende.
     if oferta.fecha_entrega_estimada is None:
@@ -1113,6 +1153,13 @@ def actualizar(
                 raise DatosNoValidos("lineas", "Cada línea necesita una descripción.")
             if linea.cantidad <= 0 or linea.precio_unitario < 0:
                 raise DatosNoValidos("lineas", "Revisa las cantidades y los precios de las líneas.")
+        # Las líneas se rehacen: cada una conserva la pieza de la anterior con la misma
+        # descripción (ADR 0019); si varias se llaman igual, por orden (y
+        # no todas la de la última). Si cambia la descripción, queda sin agrupar y la IA la
+        # agrupa la próxima vez que se abra «Repartir».
+        piezas: dict[str, list[str | None]] = {}
+        for li in sorted(oferta.lineas, key=lambda li: li.orden):
+            piezas.setdefault(li.descripcion, []).append(li.pieza)
         oferta.lineas = [
             LineaOferta(
                 orden=i,
@@ -1124,6 +1171,7 @@ def actualizar(
                 or fecha_desde_semana(linea.plazo_entrega_texto, dia_del_correo(oferta))
                 or fecha_desde_plazo(linea.plazo_entrega_texto, dia_del_correo(oferta)),
                 plazo_entrega_texto=(linea.plazo_entrega_texto or "").strip() or None,
+                pieza=(piezas.get(linea.descripcion.strip()) or [None]).pop(0),
             )
             for i, linea in enumerate(lineas, start=1)
         ]
@@ -1150,6 +1198,7 @@ def borrar(sesion: Session, necesidad_id: int, oferta_id: int) -> bool:
     oferta = oferta_vigente(sesion, necesidad_id, oferta_id)
     if oferta is None:
         return False
+    _no_es_parte(oferta.necesidad)
     oferta.estado_oferta = "borrada"
     sesion.commit()
     return True
@@ -1196,8 +1245,36 @@ def _contenido_para_ia(raiz: Path, oferta: Oferta) -> adjuntos_ia.Contenido:
         "Lo que pidió el cliente (no es parte de la oferta)",
         f"Título: {necesidad.titulo}\nDescripción del ingeniero:\n{necesidad.descripcion}",
     )
+    # ADR 0020: para que la misma condición vaya a la misma fila en todas las ofertas. Solo los
+    # nombres, que salen de ofertas que ya se le enviaron (CU-004).
+    anadir_condiciones_de_las_demas(contenido, _condiciones_de_las_demas(oferta))
     _anadir_archivos(contenido, raiz, oferta.archivos)
     return contenido
+
+
+def anadir_condiciones_de_las_demas(contenido: adjuntos_ia.Contenido, nombres: list[str]) -> None:
+    """Los nombres de las condiciones nuevas de las demás ofertas (ADR 0020); también lo usa
+    `probar-ia`, para mandarlos igual."""
+    if nombres:
+        contenido.texto(
+            "Condiciones que ya han salido en otras ofertas (no son parte de esta oferta)",
+            "\n".join(f"- {n}" for n in nombres),
+        )
+
+
+def _las_demas(oferta: Oferta, todas: list[Oferta] | None = None) -> list[Oferta]:
+    """Las otras ofertas vigentes de su necesidad. `todas`: las vigentes, si ya se tienen (al
+    listar, para no buscarlas otra vez por cada oferta)."""
+    if todas is None:
+        sesion = object_session(oferta)
+        if sesion is None or oferta.necesidad_id is None:
+            return []
+        todas = vigentes(sesion, oferta.necesidad_id)
+    return [o for o in todas if o.id != oferta.id]
+
+
+def _condiciones_de_las_demas(oferta: Oferta) -> list[str]:
+    return condiciones.nombres_nuevas(o.condiciones for o in _las_demas(oferta))
 
 
 def _texto_ia(valor, maximo: int | None = None) -> str | None:
@@ -1258,6 +1335,87 @@ def _fecha_ia(valor) -> date | None:
         return None
 
 
+# Los nombres internos de los campos que a veces pone la IA en sus avisos, como los ve el
+# ingeniero.
+_NOMBRES_DE_CAMPOS = {
+    "importe_sin_iva": "importe sin IVA",
+    "precio_unitario": "precio unitario",
+    "plazo_entrega": "plazo de entrega",
+    "fecha_entrega": "fecha de entrega",
+    "anio_mes_entrega": "año de entrega",
+    "mes_entrega": "mes de entrega",
+    "condiciones_pago": "condiciones de pago",
+    "numero_oferta": "número de oferta",
+    "otras_condiciones": "otras condiciones",
+    # Las condiciones y los estados, con su nombre entre comillas, como en la pantalla.
+    **{clave: f"«{etiqueta}»" for clave, etiqueta in condiciones.CONDICIONES if "_" in clave},
+    **{
+        clave: f"«{etiqueta}»"
+        for clave, etiqueta in condiciones.ESTADOS.items()
+        if clave.startswith("no_")
+    },
+}
+# Sin letras, números, «_» ni «-» a los lados: «null-modem» no es un null.
+_LADO = r"(?<![\w-]){}(?![\w-])"
+_CAMPO_INTERNO = re.compile(
+    "|".join(_LADO.format(re.escape(c)) for c in sorted(_NOMBRES_DE_CAMPOS, key=len, reverse=True)),
+    re.IGNORECASE,
+)
+_NULO = re.compile(_LADO.format(r"(?:(es|está|son|están)\s+)?null"), re.IGNORECASE)
+
+
+def _sin_null(m: re.Match) -> str:
+    verbo = (m.group(1) or "").casefold()
+    if verbo in ("son", "están"):
+        texto = "no tienen valor"
+    else:
+        texto = "no tiene valor" if verbo else "sin valor"
+    # Al empezar una frase, en mayúscula.
+    antes = m.string[: m.start()].rstrip()
+    return texto.capitalize() if not antes or antes[-1] in ".!?:" else texto
+
+
+def _aviso_legible(texto: str) -> str:
+    """Un aviso de la IA sin nombres internos de campos, de condiciones ni de estados, ni
+    «null»."""
+    # Lo que no está en la lista se queda (con la i turca, la búsqueda encuentra
+    # un nombre que no está y daría KeyError).
+    texto = _CAMPO_INTERNO.sub(
+        lambda m: _NOMBRES_DE_CAMPOS.get(m.group(0).casefold(), m.group(0)), texto
+    )
+    # «e» entre dos nombres puestos aquí pasa a «y», salvo antes de «i» o «hi».
+    texto = re.sub(r"(?<=») e (?=«(?![IiÍíHh]))", " y ", texto)
+    return _NULO.sub(_sin_null, texto)
+
+
+def _lineas_descartadas(nombres: list[str | None]) -> str:
+    """«La IA ha leído líneas … : «A», «B» y una sin descripción. …»: cuáles, no solo
+    cuántas."""
+    con_nombre = [n for n in nombres if n]
+    # Como mucho cinco, de 60 caracteres.
+    citadas = [f"«{n if len(n) <= 60 else n[:59] + '…'}»" for n in con_nombre[:5]]
+    if len(con_nombre) > 5:
+        citadas.append(f"{len(con_nombre) - 5} más")
+    sin_nombre = len(nombres) - len(con_nombre)
+    if sin_nombre:
+        citadas.append(
+            "una sin descripción" if sin_nombre == 1 else f"{sin_nombre} sin descripción"
+        )
+    lista = citadas[0] if len(citadas) == 1 else f"{', '.join(citadas[:-1])} y {citadas[-1]}"
+    return (
+        "La IA ha leído líneas sin descripción, cantidad o precio y no se han guardado: "
+        f"{lista}. Añádelas a mano si hacen falta."
+    )
+
+
+def _otras_condiciones(datos: dict) -> dict:
+    """Las condiciones que no son ninguna de las nueve (ADR 0020), con una clave provisional:
+    `condiciones.normalizar` les pone la de su nombre."""
+    otras = datos.get("otras_condiciones")
+    otras = otras if isinstance(otras, list) else []
+    return {f"ia-{i}": ia.claves(una) for i, una in enumerate(otras)}
+
+
 def _lectura(
     oferta: Oferta, respuesta: dict, incompletas: bool = False
 ) -> tuple[dict, list[LineaOferta], list[str]]:
@@ -1266,10 +1424,10 @@ def _lectura(
     oferta (también cuando se lee una respuesta del proveedor)."""
     datos = ia.claves(respuesta)
     avisos_ia = datos.get("avisos") if isinstance(datos.get("avisos"), list) else []
-    lista = [f"La IA avisa: {t}" for a in avisos_ia if (t := _texto_ia(a))]
+    lista = [f"La IA avisa: {_aviso_legible(t)}" for a in avisos_ia if (t := _texto_ia(a))]
     desde = dia_del_correo(oferta)
     # Plazo de cada línea con fecha calculada (para la fecha general si la oferta no da una).
-    lineas, descartadas, plazos_de_lineas, sin_fecha = [], 0, [], []
+    lineas, descartadas, plazos_de_lineas, sin_fecha = [], [], [], []
     for linea in datos.get("lineas") if isinstance(datos.get("lineas"), list) else []:
         linea = ia.claves(linea)
         descripcion = _texto_ia(linea.get("descripcion"))
@@ -1284,7 +1442,7 @@ def _lectura(
             # importe.
             continue
         if not (util if incompletas else completa):
-            descartadas += 1
+            descartadas.append(descripcion)
             continue
         # Una fecha concreta manda; si no, el plazo de la línea contado desde el correo.
         # El plazo se guarda para contarlo desde el pedido al adjudicar.
@@ -1310,10 +1468,7 @@ def _lectura(
             )
         )
     if descartadas:
-        lista.append(
-            f"La IA ha leído {descartadas} línea(s) sin descripción, cantidad o precio: "
-            "añádelas a mano si hacen falta."
-        )
+        lista.append(_lineas_descartadas(descartadas))
     plazo = _texto_ia(datos.get("plazo_entrega"), 200)
     # Una fecha concreta de la oferta manda; si solo dice un mes, su último viernes; si
     # no, la entrega más tardía entre su plazo (contado desde el envío, paso 4) y las líneas: el
@@ -1345,7 +1500,9 @@ def _lectura(
         "fecha_entrega_estimada": fecha,
         "condiciones_pago": _texto_ia(datos.get("condiciones_pago")),
         "otros": _texto_ia(datos.get("otros")),
-        "condiciones": condiciones.normalizar(datos.get("condiciones")),
+        "condiciones": condiciones.normalizar(
+            {**ia.claves(datos.get("condiciones")), **_otras_condiciones(datos)}
+        ),
     }
     # Sin total en la oferta (solo el de cada línea), la suma de las
     # partidas: si no, se le pediría al proveedor un dato que ya está. No en una
@@ -1445,6 +1602,8 @@ def analizar(
     oferta = oferta_vigente(sesion, necesidad_id, oferta_id)
     if oferta is None:
         return None
+    # La copia de una parte no tiene archivos: la IA la dejaría sin líneas (ADR 0017).
+    _no_es_parte(oferta.necesidad)
     contenido = _contenido_para_ia(raiz_archivos, oferta)
     antes = _datos_editables(oferta)
     # La IA puede tardar un minuto: mientras, no se bloquea la necesidad.
@@ -1623,18 +1782,35 @@ def _completar(oferta: Oferta, respuesta: dict, modelo: str) -> list[str]:
                 f"{ETIQUETAS_CAMPOS[campo]}: {_como_texto(actual)} → {_como_texto(nuevo)}"
             )
     actuales = condiciones.normalizar(oferta.condiciones)
-    for clave, nombre in condiciones.CONDICIONES:
-        actual, nueva = actuales[clave], nuevas_condiciones[clave]
+    sin_decir = {"estado": condiciones.SIN_ESPECIFICAR, "texto": None}
+    # También las nuevas (ADR 0020): las que trae la respuesta y la oferta no tenía.
+    sin_sitio = []
+    for una in condiciones.en_orden(nuevas_condiciones):
+        clave, nombre = una["clave"], una["nombre"]
+        nueva = {k: v for k, v in nuevas_condiciones[clave].items() if k != "nombre"}
+        actual = {k: v for k, v in actuales.get(clave, sin_decir).items() if k != "nombre"}
         if nueva["estado"] == condiciones.SIN_ESPECIFICAR or nueva == actual:
             continue
-        actuales[clave] = nueva
+        otras = [c for c in actuales if c not in dict(condiciones.CONDICIONES)]
+        if not una["fija"] and clave not in actuales and len(otras) >= condiciones.MAXIMO_OTRAS:
+            # No cabe: no se dice que la completa.
+            sin_sitio.append(nombre)
+            continue
+        actuales[clave] = nuevas_condiciones[clave]
         if actual["estado"] == condiciones.SIN_ESPECIFICAR:
-            completados.append(nombre.lower())
+            # Solo la primera letra en minúscula: las siglas («CE», «ISO») se quedan.
+            completados.append(nombre[:1].lower() + nombre[1:])
         else:
             cambiados.append(
                 f"{nombre}: {condiciones.como_texto(actual)} → {condiciones.como_texto(nueva)}"
             )
     oferta.condiciones = actuales
+    if sin_sitio:
+        avisos.append(
+            "La respuesta trae condiciones que no se han guardado porque la oferta ya tiene "
+            f"{condiciones.MAXIMO_OTRAS} nuevas: {', '.join(f'«{n}»' for n in sin_sitio)}. "
+            "Añádelas a mano si hacen falta (quitando otras)."
+        )
     sin_cambiar = _juntar_lineas(oferta, lineas, completados, cambiados)
     # Si el importe era la suma de las partidas y la respuesta cambia los precios sin dar otro
     # importe, se recalcula; si no, se queda y el aviso de la suma (`avisos`) lo señala.
@@ -1735,7 +1911,7 @@ def analizar_pendientes(
     siguen pendientes (`pendiente_de_ia`), varias a la vez, para que el ingeniero espere lo que
     tarde la más lenta y no la suma. Devuelve los avisos, cada uno con su proveedor. Solo la
     llama «Analizar y comparar», que ya ha comprobado que la necesidad existe."""
-    _necesidad_con_ofertas(sesion, necesidad_id)
+    _necesidad_con_ofertas(sesion, necesidad_id, nuevas=True)
     pendientes = [
         (o.id, o.proveedor.nombre, _contenido_para_ia(raiz_archivos, o))
         for o in vigentes(sesion, necesidad_id)

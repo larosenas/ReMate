@@ -23,3 +23,9 @@ export function obtenerRetrasosProveedor(id) {
 export function eliminar(ruta, id, motivo, reasignarA = null) {
   return enviarJson(`${ruta}/${id}/baja`, 'POST', reasignarA ? { motivo, reasignar_a: reasignarA } : { motivo })
 }
+
+// Etiquetas de proveedores, con cuántos proveedores las llevan.
+export const listarEtiquetas = () => pedirJson('/api/etiquetas')
+// `cambios`: {nombre} o {color} (uno de la paleta de `etiquetas.js`).
+export const cambiarEtiqueta = (id, cambios) => enviarJson(`/api/etiquetas/${id}`, 'PATCH', cambios)
+export const borrarEtiqueta = (id) => pedirJson(`/api/etiquetas/${id}`, { method: 'DELETE' })

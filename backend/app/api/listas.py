@@ -7,6 +7,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from app.api.errores import RespuestaError, respuesta_error
 from app.api.tipos import Id
 from app.modelos.listas import AvisadoPedidoSap, Peticionario, Proveedor
+from app.servicios import etiquetas as servicio_etiquetas
 from app.servicios import historico, listas
 from app.servicios.listas import (
     CorreoDuplicado,
@@ -25,15 +26,48 @@ class FiltroListas(BaseModel):
     incluir_inactivos: bool = False
 
 
-class EntradaProveedor(BaseModel):
+class EntradaAvisado(BaseModel):
     nombre: str = Field(max_length=200)
     email: str = Field(max_length=254)
 
 
-class CambioProveedor(BaseModel):
+class CambioAvisado(BaseModel):
     nombre: str | None = Field(default=None, max_length=200)
     email: str | None = Field(default=None, max_length=254)
     activo: bool | None = None
+
+
+# Las etiquetas del proveedor, por su nombre. El tope de la lista solo frena
+# envíos enormes; el de verdad (20 por proveedor, 50 caracteres) lo pone el servicio.
+Etiquetas = list[str]
+
+
+class EntradaProveedor(EntradaAvisado):
+    etiquetas: Etiquetas = Field(default=[], max_length=100)
+
+
+class CambioProveedor(CambioAvisado):
+    # Sin ella no cambian; con una lista vacía se quitan todas.
+    etiquetas: Etiquetas | None = Field(default=None, max_length=100)
+
+
+class SalidaAvisado(BaseModel):
+    id: int
+    nombre: str
+    email: str
+    activo: bool
+    avisos: list[str] = []
+
+
+class EtiquetaDeProveedor(BaseModel):
+    id: int
+    nombre: str
+    color: str
+
+
+class SalidaProveedor(SalidaAvisado):
+    # De la A a la Z, con su color.
+    etiquetas: list[EtiquetaDeProveedor] = []
 
 
 class EntradaPeticionario(BaseModel):
@@ -45,14 +79,6 @@ class CambioPeticionario(BaseModel):
     nombre_completo: str | None = Field(default=None, max_length=200)
     email: str | None = Field(default=None, max_length=254)
     activo: bool | None = None
-
-
-class SalidaProveedor(BaseModel):
-    id: int
-    nombre: str
-    email: str
-    activo: bool
-    avisos: list[str] = []
 
 
 class SalidaPeticionario(BaseModel):
@@ -73,6 +99,11 @@ def _a_dict(registro, avisos=None) -> dict:
         datos["nombre_completo"] = registro.nombre_completo
     else:
         datos["nombre"] = registro.nombre
+    if isinstance(registro, Proveedor):
+        datos["etiquetas"] = [
+            {"id": e.id, "nombre": e.nombre, "color": e.color}
+            for e in servicio_etiquetas.ordenadas(registro.etiquetas)
+        ]
     if avisos is not None:
         datos["avisos"] = avisos
     return datos
@@ -83,10 +114,16 @@ def _listar(modelo, query: FiltroListas):
         return [_a_dict(r) for r in listas.listar(sesion, modelo, query.incluir_inactivos)]
 
 
-def _crear(modelo, nombre: str, email: str):
+def _etiquetas(sesion, nombres: list[str] | None):
+    """Las etiquetas de un proveedor por su nombre; None si no se cambian."""
+    return None if nombres is None else servicio_etiquetas.resolver(sesion, nombres)
+
+
+def _crear(modelo, nombre: str, email: str, etiquetas: list[str] | None = None):
     with _sesion() as sesion:
         try:
-            registro, avisos = listas.crear(sesion, modelo, nombre, email)
+            resueltas = _etiquetas(sesion, etiquetas)
+            registro, avisos = listas.crear(sesion, modelo, nombre, email, resueltas)
         except CorreoDuplicado as e:
             return respuesta_error(
                 409, "correo_duplicado", str(e), {"existente": _a_dict(e.existente)}
@@ -95,10 +132,13 @@ def _crear(modelo, nombre: str, email: str):
         return _a_dict(registro, avisos), 201
 
 
-def _actualizar(modelo, registro_id: int, nombre, email, activo):
+def _actualizar(modelo, registro_id: int, nombre, email, activo, etiquetas=None):
     with _sesion() as sesion:
         try:
-            registro = listas.actualizar(sesion, modelo, registro_id, nombre, email, activo)
+            resueltas = _etiquetas(sesion, etiquetas)
+            registro = listas.actualizar(
+                sesion, modelo, registro_id, nombre, email, activo, resueltas
+            )
         except CorreoDuplicado as e:
             return respuesta_error(
                 409, "correo_duplicado", str(e), {"existente": _a_dict(e.existente)}
@@ -151,14 +191,14 @@ def listar_proveedores(query: FiltroListas):
 
 @bp.post("/proveedores", responses={201: SalidaProveedor, **ERRORES})
 def crear_proveedor(body: EntradaProveedor):
-    """Alta de un proveedor («Otro»). 409 si el correo ya existe."""
-    return _crear(Proveedor, body.nombre, body.email)
+    """Alta de un proveedor («Otro»), con sus etiquetas. 409 si el correo ya existe."""
+    return _crear(Proveedor, body.nombre, body.email, body.etiquetas)
 
 
 @bp.patch("/proveedores/<int:id>", responses={200: SalidaProveedor, **ERRORES})
 def actualizar_proveedor(path: RutaId, body: CambioProveedor):
-    """Editar, desactivar o reactivar un proveedor (nunca se borra)."""
-    return _actualizar(Proveedor, path.id, body.nombre, body.email, body.activo)
+    """Editar, desactivar o reactivar un proveedor (nunca se borra), o cambiar sus etiquetas."""
+    return _actualizar(Proveedor, path.id, body.nombre, body.email, body.activo, body.etiquetas)
 
 
 @bp.get("/peticionarios", responses={200: SalidaPeticionario})
@@ -195,21 +235,22 @@ def eliminar_peticionario(path: RutaId, body: EntradaBajaPeticionario):
     return _eliminar(Peticionario, path.id, body.motivo, body.reasignar_a)
 
 
-@bp.get("/avisados-pedido-sap", responses={200: SalidaProveedor})
+@bp.get("/avisados-pedido-sap", responses={200: SalidaAvisado})
 def listar_avisados(query: FiltroListas):
     """Quién recibe el aviso del paso 5 (pedido en SAP) y su recordatorio semanal, de la A
-    a la Z (solo activos, salvo `incluir_inactivos`). Mismos campos que un proveedor."""
+    a la Z (solo activos, salvo `incluir_inactivos`). Mismos campos que un proveedor, sin
+    etiquetas."""
     return _listar(AvisadoPedidoSap, query)
 
 
-@bp.post("/avisados-pedido-sap", responses={201: SalidaProveedor, **ERRORES})
-def crear_avisado(body: EntradaProveedor):
+@bp.post("/avisados-pedido-sap", responses={201: SalidaAvisado, **ERRORES})
+def crear_avisado(body: EntradaAvisado):
     """Alta de un avisado del pedido SAP. 409 si el correo ya existe."""
     return _crear(AvisadoPedidoSap, body.nombre, body.email)
 
 
-@bp.patch("/avisados-pedido-sap/<int:id>", responses={200: SalidaProveedor, **ERRORES})
-def actualizar_avisado(path: RutaId, body: CambioProveedor):
+@bp.patch("/avisados-pedido-sap/<int:id>", responses={200: SalidaAvisado, **ERRORES})
+def actualizar_avisado(path: RutaId, body: CambioAvisado):
     """Editar, desactivar o reactivar un avisado del pedido SAP."""
     return _actualizar(AvisadoPedidoSap, path.id, body.nombre, body.email, body.activo)
 
@@ -218,6 +259,63 @@ def actualizar_avisado(path: RutaId, body: CambioProveedor):
 def eliminar_avisado(path: RutaId, body: EntradaBaja):
     """Baja definitiva de un avisado desactivado, con motivo (como la de los proveedores)."""
     return _eliminar(AvisadoPedidoSap, path.id, body.motivo)
+
+
+class RutaEtiqueta(BaseModel):
+    id: Id
+
+
+class SalidaEtiqueta(BaseModel):
+    id: int
+    nombre: str
+    # Uno de la paleta: azul, verde, ambar, violeta, rosa, turquesa, indigo, lima, naranja o gris.
+    color: str
+    # Proveedores no eliminados que la llevan (también los desactivados).
+    proveedores: int
+
+
+class CambioEtiqueta(BaseModel):
+    nombre: str | None = Field(default=None, max_length=200)
+    color: str | None = Field(default=None, max_length=20)
+
+
+def _etiqueta(etiqueta, proveedores: int) -> dict:
+    return {
+        "id": etiqueta.id,
+        "nombre": etiqueta.nombre,
+        "color": etiqueta.color,
+        "proveedores": proveedores,
+    }
+
+
+@bp.get("/etiquetas", responses={200: SalidaEtiqueta})
+def listar_etiquetas():
+    """Etiquetas de proveedores, de la A a la Z, con cuántos proveedores las llevan (también
+    las que ya no lleva nadie: se siguen sugiriendo)."""
+    with _sesion() as sesion:
+        return [_etiqueta(e, n) for e, n in servicio_etiquetas.listar(sesion)]
+
+
+@bp.patch("/etiquetas/<int:id>", responses={200: SalidaEtiqueta, **ERRORES})
+def cambiar_etiqueta(path: RutaEtiqueta, body: CambioEtiqueta):
+    """Cambia el nombre de una etiqueta (en todos sus proveedores) o su color. 400 si ya existe
+    otra con ese nombre o el color no es de la paleta."""
+    with _sesion() as sesion:
+        resultado = servicio_etiquetas.cambiar(sesion, path.id, body.nombre, body.color)
+        if resultado is None:
+            return respuesta_error(404, "no_encontrado", "La etiqueta no existe.")
+        current_app.logger.info("Etiqueta %s cambiada", path.id)
+        return _etiqueta(*resultado)
+
+
+@bp.delete("/etiquetas/<int:id>", responses={204: None, 404: RespuestaError})
+def borrar_etiqueta(path: RutaEtiqueta):
+    """Borra una etiqueta y la quita de todos sus proveedores."""
+    with _sesion() as sesion:
+        if servicio_etiquetas.borrar(sesion, path.id) is None:
+            return respuesta_error(404, "no_encontrado", "La etiqueta no existe.")
+        current_app.logger.info("Etiqueta %s borrada", path.id)
+        return "", 204
 
 
 class RetrasoNecesidad(BaseModel):

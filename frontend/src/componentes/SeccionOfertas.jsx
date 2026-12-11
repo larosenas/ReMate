@@ -4,21 +4,28 @@
 // (sin el resumen de ventajas e inconvenientes, que se quitó ese día).
 import { Fragment, useCallback, useEffect, useRef, useState } from 'react'
 import { listar } from '../api/listas.js'
+import { urlAdjunto } from '../api/necesidades.js'
 import { analizarYComparar, borrarOferta, listarOfertas, obtenerComparativa, reanalizarOferta } from '../api/ofertas.js'
 import { llevarA } from '../desplazamiento.js'
 import { diasMedios, fechaCorta, importeEn, porcentajeConRetraso } from '../formatos.js'
-import { textoCondicion } from '../condiciones.js'
+import { condicionesMencionadas, textoCondicion } from '../condiciones.js'
 import { useFocoDeVuelta } from '../foco.js'
 import { usePeticionarios } from '../usePeticionarios.js'
 import EditorOferta from './EditorOferta.jsx'
 import PedirDatos from './PedirDatos.jsx'
 import Adjudicar from './Adjudicar.jsx'
+import Repartir from './Repartir.jsx'
 import EntregaOferta from './EntregaOferta.jsx'
+import EnlaceArchivo from './EnlaceArchivo.jsx'
+import VistaPrevia from './VistaPrevia.jsx'
 import SubirOferta from './SubirOferta.jsx'
 import { claseBoton, claseBotonSecundario } from './Campo.jsx'
 
 // CU-010: histórico de retrasos del proveedor en la comparativa. Lo que cuenta es el retraso medio
 // por pedido, junto con la proporción de pedidos con retraso.
+// El PDF lo muestra el navegador en otra pestaña; lo demás se ve en la vista previa.
+const esPdf = (archivo) => archivo.nombre_archivo.toLowerCase().endsWith('.pdf')
+
 function historial(datos) {
   if (!datos?.pedidos) return 'Sin pedidos anteriores'
   if (!datos.con_retraso) return `Sin retrasos (${datos.pedidos} ${datos.pedidos === 1 ? 'pedido' : 'pedidos'})`
@@ -87,11 +94,10 @@ const DESTACADO = {
 // de una columna quede alineado.
 const claseCeldaDeDatos = 'py-2 pr-4 pl-2'
 
-// Una fila por condición, en el orden y con el nombre que da la API; no se destacan:
-// ningún valor es siempre mejor. La primera lleva el título del apartado.
+// Una fila por condición, con el nombre que da la API, solo si alguna oferta la menciona
+// (ADR 0020); no se destacan: ningún valor es siempre mejor. La primera lleva el título del apartado.
 function filasDeCondiciones(comparativa) {
-  const lista = comparativa[0]?.condiciones ?? []
-  return lista.map(({ clave, nombre }, i) => [
+  return condicionesMencionadas(comparativa).map(({ clave, nombre }, i) => [
     nombre,
     (o) => textoCondicion(o.condiciones?.find((c) => c.clave === clave)),
     undefined,
@@ -145,6 +151,10 @@ export default function SeccionOfertas({ necesidad, onActualizada }) {
   const botonNo = useRef(null)
   const [subiendo, setSubiendo] = useState(false)
   const [editando, setEditando] = useState(null)
+  // Archivo de una oferta en vista previa ({ ofertaId, archivo }) y, al cerrarla, el foco vuelve a
+  // su nombre.
+  const [vista, setVista] = useState(null)
+  const botonesArchivo = useRef(new Map())
   // Oferta a cuyo proveedor se le están pidiendo los datos que faltan.
   const [pidiendo, setPidiendo] = useState(null)
   // Cambios sin guardar en el editor abierto: antes de cerrarlo o de abrir otro, se pregunta.
@@ -187,6 +197,12 @@ export default function SeccionOfertas({ necesidad, onActualizada }) {
   const [lecturas, setLecturas] = useState(0)
   // CU-005: oferta elegida en la comparativa para adjudicarla.
   const [elegida, setElegida] = useState(null)
+  // ADR 0017: repartir entre varios proveedores (en vez de elegir una oferta). En una parte de una
+  // repartida, su oferta viene de la original: no se suben, releen ni borran ofertas.
+  const [repartiendo, setRepartiendo] = useState(false)
+  const parte = Boolean(necesidad.origen)
+  // Al cancelar el reparto, el foco vuelve a «Repartir entre proveedores».
+  const botonRepartir = useFocoDeVuelta(repartiendo)
   // Avisos de la última subida o lectura con IA (sustituye a otra oferta, la IA avisa…).
   const [avisosSubida, setAvisosSubida] = useState([])
   const [error, setError] = useState(null)
@@ -325,12 +341,15 @@ export default function SeccionOfertas({ necesidad, onActualizada }) {
   // Para elegir hay que revisar todas las ofertas, no solo la elegida.
   const porRevisar = (ofertas ?? []).filter((o) => !o.revisada).map((o) => o.proveedor.nombre)
   const monedas = [...new Set(comparativa.map((o) => o.moneda).filter(Boolean))].sort()
+  // Como el backend (`importes_comparables`), una oferta sin moneda junto a otras con moneda
+  // tampoco se compara en precio: hay que decirlo.
+  const sinMoneda = monedas.length > 0 ? comparativa.filter((o) => !o.moneda).map((o) => o.proveedor.nombre) : []
 
   return (
     <section className="rounded-lg border border-t-4 border-slate-200 border-t-marca-acento bg-white p-5 sm:p-6">
       <div className="mb-4 flex flex-wrap items-center justify-between gap-4">
         <h2 className="text-2xl font-normal">3. Ofertas</h2>
-        {!subiendo && (
+        {!subiendo && !parte && (
           <button ref={botonAnadir} type="button" className={claseBoton} onClick={() => setSubiendo(true)}>
             Añadir oferta
           </button>
@@ -388,7 +407,34 @@ export default function SeccionOfertas({ necesidad, onActualizada }) {
                   ))}
                 </dl>
                 <p className="mt-2 text-xs break-words text-slate-500">
-                  Correo del {fechaCorta(o.fecha_correo)}. Archivos: {o.archivos.map((a) => a.nombre_archivo).join(', ')}
+                  Correo del {fechaCorta(o.fecha_correo)}. Archivos:{' '}
+                  {/* La copia de una parte no tiene archivos: siguen en la original (ADR 0017). */}
+                  {parte && o.archivos.length === 0 && 'en la necesidad original'}
+                  {/* Al pulsarlos: el PDF se abre en otra pestaña; lo demás, en una vista previa
+                      debajo, sin descargarlo. */}
+                  {o.archivos.map((a, i) => (
+                    <Fragment key={a.id}>
+                      {i > 0 && ', '}
+                      {esPdf(a) || a.caducado ? (
+                        <EnlaceArchivo archivo={a} href={`${urlAdjunto(necesidad.id, a.id)}?abrir=true`} className="text-marca-acento hover:underline" nuevaPestana>
+                          {a.nombre_archivo}
+                        </EnlaceArchivo>
+                      ) : (
+                        <button
+                          type="button"
+                          ref={(boton) => {
+                            botonesArchivo.current.set(a.id, boton)
+                            return () => botonesArchivo.current.delete(a.id)
+                          }}
+                          className="text-marca-acento hover:underline"
+                          aria-expanded={vista?.archivo.id === a.id}
+                          onClick={() => setVista(vista?.archivo.id === a.id ? null : { ofertaId: o.id, archivo: a })}
+                        >
+                          {a.nombre_archivo}
+                        </button>
+                      )}
+                    </Fragment>
+                  ))}
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-sm whitespace-nowrap">
@@ -406,7 +452,7 @@ export default function SeccionOfertas({ necesidad, onActualizada }) {
                 >
                   Revisar
                 </button>
-                {o.sin_analizar ? null : leyendo === o.id ? (
+                {o.sin_analizar || parte ? null : leyendo === o.id ? (
                   <span className="text-slate-600">Leyendo con la IA…</span>
                 ) : reanalizando === o.id ? (
                   <span>
@@ -454,7 +500,7 @@ export default function SeccionOfertas({ necesidad, onActualizada }) {
                     Pedir datos que faltan
                   </button>
                 )}
-                {borrando === o.id ? (
+                {parte ? null : borrando === o.id ? (
                   <span>
                     ¿Borrar?{' '}
                     <button
@@ -493,6 +539,17 @@ export default function SeccionOfertas({ necesidad, onActualizada }) {
                 ))}
               </ul>
             )}
+            {vista?.ofertaId === o.id && (
+              <VistaPrevia
+                key={vista.archivo.id}
+                necesidadId={necesidad.id}
+                archivo={vista.archivo}
+                onCerrar={() => {
+                  botonesArchivo.current.get(vista.archivo.id)?.focus()
+                  setVista(null)
+                }}
+              />
+            )}
             {pidiendo === o.id && (
               <div className="mt-3">
                 <PedirDatos necesidadId={necesidad.id} oferta={o} onCerrar={() => setPidiendo(null)} />
@@ -529,15 +586,14 @@ export default function SeccionOfertas({ necesidad, onActualizada }) {
         ))}
       </ul>
 
-      {ofertas?.length > 0 && (necesidad.estado === 'en_cotizacion' || sinAnalizar > 0) && (
+      {!parte && ofertas?.length > 0 && (necesidad.estado === 'en_cotizacion' || sinAnalizar > 0) && (
         <div className="mt-6 grid gap-3 border-t border-slate-200 pt-4">
           <p className="text-sm text-slate-600">
             {necesidad.estado === 'en_cotizacion'
-              ? 'Cuando estén todas las ofertas, la IA las lee a la vez, la necesidad pasa a «En evaluación» y sale la comparativa.'
+              ? 'Cuando estén todas las ofertas, la IA las lee y sale la comparativa.'
               : sinAnalizar === 1
-                ? 'Hay 1 oferta sin analizar: la IA la lee y se vuelve a comparar.'
-                : `Hay ${sinAnalizar} ofertas sin analizar: la IA las lee y se vuelve a comparar.`}{' '}
-            Puede tardar unos minutos.
+                ? 'Hay 1 oferta sin analizar.'
+                : `Hay ${sinAnalizar} ofertas sin analizar.`}
           </p>
           <div className="flex flex-wrap items-end gap-4">
             {necesidad.estado === 'en_cotizacion' && (
@@ -559,7 +615,7 @@ export default function SeccionOfertas({ necesidad, onActualizada }) {
             )}
             <button type="button" className={claseBoton} disabled={analizando || leyendo !== null} onClick={analizar}>
               {analizando
-                ? 'Analizando con la IA…'
+                ? 'Cargando…'
                 : necesidad.estado === 'en_cotizacion'
                   ? 'Analizar y comparar'
                   : 'Analizar las nuevas y volver a comparar'}
@@ -579,13 +635,19 @@ export default function SeccionOfertas({ necesidad, onActualizada }) {
             <>
               {porRevisar.length > 0 && (
                 <p className="mb-2 rounded bg-amber-50 px-4 py-2 text-sm text-amber-900">
-                  Los datos «Sin revisar» son los que ha leído la IA. Para elegir una oferta, revisa antes todas («Revisar», arriba). Falta:{' '}
+                  Para elegir una oferta, revisa antes todas. Falta:{' '}
                   {porRevisar.join(', ')}.
                 </p>
               )}
               {monedas.length > 1 && (
                 <p className="mb-2 rounded bg-amber-50 px-4 py-2 text-sm text-amber-900">
-                  Las ofertas están en monedas distintas ({monedas.join(', ')}): ReMate no convierte importes. Pásalos a la misma moneda antes de compararlos.
+                  Las ofertas están en monedas distintas ({monedas.join(', ')}): ReMate no convierte importes ni compara precios.
+                </p>
+              )}
+              {monedas.length === 1 && sinMoneda.length > 0 && (
+                <p className="mb-2 rounded bg-amber-50 px-4 py-2 text-sm text-amber-900">
+                  {sinMoneda.join(', ')} {sinMoneda.length === 1 ? 'no tiene' : 'no tienen'} moneda: ReMate no compara precios. Pónsela en
+                  «Revisar».
                 </p>
               )}
               {/* Proveedores en columnas y datos en filas; en pantallas estrechas se desplaza en horizontal,
@@ -642,7 +704,10 @@ export default function SeccionOfertas({ necesidad, onActualizada }) {
                               aria-label={`${elegida?.id === o.id ? 'Elegida' : 'Elegir'} la oferta de ${o.proveedor.nombre}`}
                               aria-pressed={elegida?.id === o.id}
                               disabled={elegida?.id === o.id}
-                              onClick={() => setElegida(o)}
+                              onClick={() => {
+                                setElegida(o)
+                                setRepartiendo(false)
+                              }}
                             >
                               {elegida?.id === o.id ? 'Elegida' : 'Elegir'}
                             </button>
@@ -654,14 +719,27 @@ export default function SeccionOfertas({ necesidad, onActualizada }) {
                 </table>
               </div>
               {/* La leyenda de colores solo si hay algo marcado. */}
-              <p className="mt-2 text-xs text-slate-600">
-                {porRevisar.length > 0
-                  ? 'El mejor y el peor precio, plazo de entrega y retrasos se marcan cuando estén revisadas todas las ofertas.'
-                  : hayDestacados(comparativa)
-                    ? 'En verde, el mejor valor; en rojo, el peor (el precio, solo si todas las ofertas están en la misma moneda). La aplicación no elige proveedor.'
-                    : 'La aplicación no elige proveedor.'}
-              </p>
+              {porRevisar.length === 0 && hayDestacados(comparativa) && (
+                <p className="mt-2 text-xs text-slate-600">En verde, el mejor valor; en rojo, el peor.</p>
+              )}
             </>
+          )}
+          {!parte && porRevisar.length === 0 && (ofertas ?? []).length >= 2 && !repartiendo && !elegida && (
+            <p className="mt-3 text-sm">
+              ¿Cada parte a un proveedor distinto?{' '}
+              <button ref={botonRepartir} type="button" className="text-marca-acento hover:underline" onClick={() => setRepartiendo(true)}>
+                Repartir entre proveedores
+              </button>
+            </p>
+          )}
+          {repartiendo && !elegida && (
+            <Repartir
+              necesidad={necesidad}
+              ofertas={ofertas ?? []}
+              onCancelar={() => setRepartiendo(false)}
+              onRepartida={onActualizada}
+              onCambiarOfertas={setOfertas}
+            />
           )}
           {elegida && (
             <Adjudicar

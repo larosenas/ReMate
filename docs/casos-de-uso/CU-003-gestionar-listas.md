@@ -20,11 +20,17 @@
 
 1. El ingeniero abre las listas.
 2. El sistema muestra tres listas, siempre de la A a la Z y por defecto solo con los registros activos:
-   - **Proveedores:** nombre y correo.
+   - **Proveedores:** nombre, correo y etiquetas.
    - **Peticionarios:** nombre, apellido y correo.
    - **Avisados del pedido:** nombre y correo de quienes reciben el aviso cuando hay que emitir el pedido en el ERP (CU-006).
 3. El ingeniero añade un registro, edita el nombre o el correo de uno, o lo desactiva o reactiva.
 4. El sistema valida los datos, guarda el cambio y lo muestra en su posición alfabética.
+
+## Escenario alternativo: etiquetas de proveedores
+
+1. Al editar un proveedor, el ingeniero le pone etiquetas (mecanizado, utillajes, estampación, soldadura…): escribe una y la añade con Intro, coma o «Añadir». El sistema sugiere las que ya existen.
+2. Para filtrar al pedir ofertas (CU-002), cada etiqueta tiene un color.
+3. En «Etiquetas de proveedores», debajo de las listas, el ingeniero ve cuántos proveedores lleva cada etiqueta (sin los eliminados) y la renombra, le cambia el color o la borra para todos.
 
 ## Escenario alternativo: carga inicial
 
@@ -55,6 +61,7 @@ Se puede ejecutar varias veces sin crear duplicados.
 - **Nada se borra de verdad:** primero se desactiva y después, si se quiere, se elimina con motivo; el registro se conserva para el histórico.
 - Cambiar un correo no modifica los `.eml` ya generados.
 - Los avisados se dan de alta desde la aplicación; la carga por CSV es solo para proveedores y peticionarios.
+- **Etiquetas:** solo las llevan los proveedores, como mucho 20 por proveedor y de hasta 50 caracteres. No se repiten: «Estampación» y «estampacion» son la misma, y se usa con el nombre que ya tenía. Cada una tiene un color de una paleta de 10 tonos suaves con texto oscuro; al crearla, uno libre al azar y, con los 10 ocupados, de los menos usados. Una etiqueta que ya no lleva nadie se queda, para sugerirla, hasta que se borra. La carga por CSV no las lleva.
 
 ## Criterios de aceptación
 
@@ -64,10 +71,11 @@ Se puede ejecutar varias veces sin crear duplicados.
 - Un proveedor desactivado no aparece en una necesidad nueva, pero sí en las antiguas en las que participó.
 - La carga por CSV crea los registros, no crea duplicados al repetirla e informa de las líneas con error sin detenerse.
 - Los avisados admiten alta, orden, detección de duplicados, desactivación y baja definitiva, igual que los proveedores.
+- Una etiqueta escrita con otras mayúsculas o sin tildes se une a la que ya existe; renombrarla o borrarla cambia a todos sus proveedores.
 - Las pruebas usan datos inventados.
 
 ## Trazabilidad
 
-- **Diseño:** [modelo de datos](../diseno/modelo-de-datos.md) (Proveedor, Peticionario y AvisadoPedidoSap) y [API](../diseno/api.md) (listas maestras).
-- **Código:** `backend/app/servicios/listas.py`, `backend/app/api/listas.py`, `backend/app/cli.py` (`cargar-listas`), `frontend/src/paginas/PaginaListas.jsx` y `frontend/src/componentes/TablaLista.jsx`.
-- **Pruebas:** `backend/tests/test_listas_servicio.py`, `backend/tests/test_listas_api.py`, `backend/tests/test_cargar_listas.py`, `backend/tests/test_baja_peticionario.py` y `frontend/src/componentes/TablaLista.test.jsx`.
+- **Diseño:** [modelo de datos](../diseno/modelo-de-datos.md) (Proveedor, Etiqueta, Peticionario y AvisadoPedidoSap) y [API](../diseno/api.md) (listas maestras).
+- **Código:** `backend/app/servicios/listas.py`, `backend/app/api/listas.py`, `backend/app/cli.py` (`cargar-listas`), `backend/app/servicios/etiquetas.py`, `frontend/src/paginas/PaginaListas.jsx`, `frontend/src/componentes/TablaLista.jsx`, `frontend/src/componentes/EditorEtiquetas.jsx`, `frontend/src/componentes/GestionEtiquetas.jsx` y `frontend/src/etiquetas.js`.
+- **Pruebas:** `backend/tests/test_listas_servicio.py`, `backend/tests/test_listas_api.py`, `backend/tests/test_cargar_listas.py`, `backend/tests/test_baja_peticionario.py`, `backend/tests/test_etiquetas.py`, `frontend/src/componentes/TablaLista.test.jsx` y `frontend/src/componentes/Etiquetas.test.jsx`.

@@ -76,6 +76,80 @@ describe('Modo admin', () => {
     expect(screen.queryByLabelText('Contraseña del modo admin')).not.toBeInTheDocument()
   })
 
+  it('si al deshacer se vuelve a abrir y su peticionario está dado de baja, pide a quién pasa', async () => {
+    const repartida = { ...NECESIDAD, estado: 'repartida', historial: [{ estado_anterior: 'en_evaluacion', estado_nuevo: 'repartida' }] }
+    let intentos = 0
+    pintar([
+      conSesion(),
+      ['GET', '/api/necesidades', () => respuestaJson([{ id: 7, codigo: '2026111701' }])],
+      ['GET', '/api/necesidades/7', () => respuestaJson(repartida)],
+      ['GET', '/api/peticionarios', () => respuestaJson([{ id: 4, nombre_completo: 'Luis Prueba', activo: true }])],
+      [
+        'POST',
+        '/api/admin/necesidades/7/deshacer',
+        () =>
+          intentos++ === 0
+            ? respuestaJson({ mensaje: 'Ana Prueba está dado de baja: elige a quién pasa la necesidad.', detalles: { campo: 'reasignar_a' } }, 400)
+            : respuestaJson({ ...repartida, estado: 'en_evaluacion', historial: [] }),
+      ],
+    ])
+    fireEvent.change(await screen.findByLabelText('Código de la necesidad'), { target: { value: '2026111701' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Buscar' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Deshacer «En evaluación» → «Repartida»' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Sí, deshacer' }))
+    const pasaA = await screen.findByLabelText('Pasa a')
+    expect(pasaA).toHaveAccessibleDescription('Ana Prueba está dado de baja: elige a quién pasa la necesidad.')
+    expect(screen.getByRole('button', { name: 'Sí, deshacer' })).toBeDisabled()
+    fireEvent.change(pasaA, { target: { value: '4' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Sí, deshacer' }))
+    expect(await screen.findByText('Paso deshecho: ahora está en «En evaluación».')).toBeInTheDocument()
+    expect(JSON.parse(llamadas('POST', '/api/admin/necesidades/7/deshacer')[1][1].body)).toEqual({ estado: 'repartida', reasignar_a: 4 })
+  })
+
+  it('encuentra una parte por su letra aunque el reparto esté cerrado, y la original lleva a sus partes', async () => {
+    // Con el reparto cerrado las partes no salen en el panel, pero el admin las tiene que encontrar.
+    const parte = (id, letra, estado, estado_texto) => ({ id, codigo: `2026113001-${letra}`, estado, estado_texto, proveedor: `Proveedor ${letra}` })
+    const original = {
+      ...NECESIDAD,
+      id: 35,
+      codigo: '2026113001',
+      estado: 'repartida',
+      estado_texto: 'Entregado y repartido',
+      historial: [{ estado_anterior: 'en_evaluacion', estado_nuevo: 'repartida' }],
+      partes: [parte(36, 'A', 'entregado', 'Entregado'), parte(37, 'B', 'en_evaluacion', 'En evaluación')],
+    }
+    const parteA = {
+      ...NECESIDAD,
+      id: 36,
+      codigo: '2026113001-A',
+      estado: 'entregado',
+      estado_texto: 'Entregado',
+      historial: [{ estado_anterior: 'pendiente_entrega', estado_nuevo: 'entregado' }],
+      origen: { id: 35, codigo: '2026113001' },
+    }
+    pintar([
+      conSesion(),
+      ['GET', '/api/necesidades', () => respuestaJson([{ id: 35, codigo: '2026113001', codigos_partes: ['2026113001-A', '2026113001-B'] }])],
+      ['GET', '/api/necesidades/35', () => respuestaJson(original)],
+      ['GET', '/api/necesidades/36', () => respuestaJson(parteA)],
+    ])
+    fireEvent.change(await screen.findByLabelText('Código de la necesidad'), { target: { value: ' 2026113001-a ' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Buscar' }))
+    expect(await screen.findByRole('button', { name: 'Deshacer «Pendiente entrega» → «Entregado»' })).toBeInTheDocument()
+    expect(screen.getByText(/2026113001-A Rodamientos/)).toBeInTheDocument()
+
+    // Desde la parte, a su original: no se ofrece deshacer el reparto, y se abre cada parte.
+    fireEvent.click(screen.getByRole('button', { name: 'Abrir 2026113001 en el admin' }))
+    expect(await screen.findByText(/el reparto solo se deshace con todas sus partes en «En evaluación»/)).toBeInTheDocument()
+    // El botón pulsado desaparece: el foco pasa a la necesidad abierta y se anuncia.
+    expect(screen.getByRole('status')).toHaveTextContent('Abierta la necesidad 2026113001.')
+    expect(document.activeElement).toHaveTextContent('2026113001 Rodamientos')
+    expect(screen.getByText(/Entregado y repartido/)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Deshacer «En evaluación»/ })).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Abrir 2026113001-A en el admin' }))
+    expect(await screen.findByRole('button', { name: 'Deshacer «Pendiente entrega» → «Entregado»' })).toBeInTheDocument()
+  })
+
   it('busca una necesidad, deshace su último paso y la borra escribiendo su código', async () => {
     const deshecha = { ...NECESIDAD, estado: 'pendiente_pedido_sap', historial: [{ estado_anterior: 'pendiente_solicitud_sap', estado_nuevo: 'pendiente_pedido_sap' }] }
     pintar([
@@ -193,5 +267,21 @@ describe('Modo admin', () => {
     fireEvent.change(screen.getByLabelText('Mostrar'), { target: { value: 'ERROR' } })
     expect(await screen.findByText('Un error')).toBeInTheDocument()
     expect(screen.queryByText('Fallo temporal')).not.toBeInTheDocument()
+  })
+
+  it('el botón «−» borra un mensaje del registro y lo quita de la lista', async () => {
+    const mensaje = (id, texto) => ({ id, creado_en: '2026-11-17T10:00:00Z', nivel: 'WARNING', origen: 'app', mensaje: texto, traza: null })
+    pintar([conSesion()])
+    simularFetch([
+      conSesion(),
+      ['GET', '/api/admin/estado', () => respuestaJson(ESTADO)],
+      ['GET', '/api/admin/registros?nivel=WARNING', () => respuestaJson([mensaje(1, 'Sobra'), mensaje(2, 'Se queda')])],
+      ['DELETE', '/api/admin/registros/1', () => respuestaJson(null, 204)],
+    ])
+    const fila = (await screen.findByText('Sobra')).closest('li')
+    fireEvent.click(within(fila).getByRole('button', { name: 'Borrar este mensaje' }))
+    await vi.waitFor(() => expect(screen.queryByText('Sobra')).not.toBeInTheDocument())
+    expect(screen.getByText('Se queda')).toBeInTheDocument()
+    expect(llamadas('DELETE', '/api/admin/registros/1')).toHaveLength(1)
   })
 })

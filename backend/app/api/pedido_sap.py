@@ -19,7 +19,7 @@ from app.api.necesidades import (
     _raiz_archivos,
     _sesion,
 )
-from app.api.tipos import Id
+from app.api.tipos import ConsultaIdioma, Id, Idioma
 from app.integraciones.archivos import ArchivoDemasiadoGrande
 from app.modelos.necesidades import Necesidad
 from app.servicios import pedido_sap
@@ -51,6 +51,7 @@ class SalidaBorrador(BaseModel):
     para: str
     asunto: str
     cuerpo: str
+    idioma: Idioma
 
 
 class FormularioPedido(BaseModel):
@@ -84,14 +85,16 @@ def propuesta_pedido(path: RutaNecesidad):
     "/necesidades/<int:id>/pedido-sap/borrador",
     responses={200: SalidaBorrador, **ERRORES_ESTADO},
 )
-def borrador_pedido(path: RutaNecesidad, body: EntradaBorrador):
-    """Correo al proveedor con el pedido (plantilla fija, sin IA; no guarda nada)."""
+def borrador_pedido(path: RutaNecesidad, body: EntradaBorrador, query: ConsultaIdioma):
+    """Correo al proveedor con el pedido (plantilla fija, sin IA; no guarda nada). Con
+    `idioma=en`, la plantilla en inglés (pestaña «Inglés»)."""
     with _sesion() as sesion:
         datos = pedido_sap.borrador(
             sesion,
             path.id,
             body.numero_oferta,
             body.numero_pedido,
+            query.idioma,
             current_app.config["REMATE"].empresa_nombre,
         )
         if datos is None:

@@ -1,18 +1,27 @@
 """CU-001 y CU-002 — API de necesidades: crear, consultar, adjuntos y solicitud de ofertas."""
 
 from datetime import date, datetime
+from pathlib import PurePath
 
 from flask import current_app, request, send_file
 from flask_openapi3 import APIBlueprint, FileStorage, Tag
 from pydantic import BaseModel, field_validator
+from sqlalchemy.orm import object_session
 
 from app import fechas
 from app.api.errores import ERRORES_DESCARGA, RespuestaError, respuesta_error
-from app.api.tipos import Id
+from app.api.tipos import ConsultaIdioma, Id, Idioma, texto_decimal
 from app.integraciones import archivos
 from app.integraciones.archivos import ArchivoDemasiadoGrande
-from app.modelos.necesidades import ESTADOS
-from app.servicios import adjudicacion, avisos_pedido_sap, historico, necesidades, solicitudes
+from app.servicios import (
+    adjudicacion,
+    avisos_pedido_sap,
+    historico,
+    necesidades,
+    reparto,
+    solicitudes,
+    vista_previa,
+)
 from app.servicios.listas import clave_orden
 from app.servicios.necesidades import (
     ArchivoSubido,
@@ -56,6 +65,8 @@ class EntradaPedidoEnSap(BaseModel):
 
 class FormularioAdjuntos(BaseModel):
     adjuntos: list[FileStorage] = []
+    # Obligatorio después de pedir ofertas (quién los añade va al historial).
+    peticionario_id: Id | None = None
 
 
 class RutaNecesidad(BaseModel):
@@ -65,6 +76,11 @@ class RutaNecesidad(BaseModel):
 class RutaAdjunto(BaseModel):
     id: Id
     adjunto_id: Id
+
+
+class ConsultaAdjunto(BaseModel):
+    # Abrirlo en el navegador si sabe mostrarlo sin riesgo (`SE_ABREN`); si no, se descarga.
+    abrir: bool = False
 
 
 class EntradaBorrador(BaseModel):
@@ -78,6 +94,22 @@ class EntradaSolicitud(BaseModel):
     cuerpo: str
     # Obligatorio con menos de 3 proveedores; va al texto para SAP.
     motivo_pocos_proveedores: str | None = None
+
+
+class EntradaAmpliacion(BaseModel):
+    """Pedir oferta a más proveedores después de la primera solicitud."""
+
+    peticionario_id: Id
+    proveedor_ids: list[Id]
+    adjunto_ids: list[Id] = []
+    cuerpo: str
+
+
+class EntradaDescripcion(BaseModel):
+    """Cambiar la descripción después de pedir ofertas."""
+
+    descripcion: str
+    peticionario_id: Id
 
 
 class PeticionarioResumen(BaseModel):
@@ -113,6 +145,17 @@ class SalidaCambioPeticionario(BaseModel):
     cambiado_en: datetime
 
 
+class SalidaCambioDatos(BaseModel):
+    """Un cambio hecho después de pedir ofertas, para el historial."""
+
+    # descripcion, adjuntos o proveedores
+    que: str
+    # Los adjuntos o los proveedores añadidos (separados por comas); en la descripción, null.
+    detalle: str | None
+    peticionario: PeticionarioResumen
+    cambiado_en: datetime
+
+
 class ResumenNecesidad(BaseModel):
     id: int
     codigo: str
@@ -127,6 +170,12 @@ class ResumenNecesidad(BaseModel):
     proveedor_adjudicado: ProveedorResumen | None
     # Cuándo pasó al estado actual (último cambio de estado).
     estado_desde: datetime | None
+    # ADR 0017: en una repartida con todas sus partes cerradas,
+    # «entregado» o «cancelada» (se ve como una sola necesidad cerrada); si no, null.
+    reparto_cerrado: str | None = None
+    # En una repartida: los códigos y los proveedores de sus partes, para buscarla y filtrarla.
+    codigos_partes: list[str] = []
+    proveedores_reparto: list[ProveedorResumen] = []
 
 
 class SalidaRetraso(BaseModel):
@@ -139,6 +188,31 @@ class SalidaRetraso(BaseModel):
     sin_efecto: bool
 
 
+class LineaDeLaParte(BaseModel):
+    descripcion: str
+    cantidad: str
+
+
+class NecesidadEnlazada(BaseModel):
+    """ADR 0017: la original de una parte, o una de las partes de una repartida."""
+
+    id: int
+    codigo: str
+    estado: str
+    estado_texto: str
+    # Solo en las partes: el proveedor de su oferta (el id, para compararlo: el nombre se puede
+    # repetir).
+    proveedor: str | None = None
+    proveedor_id: int | None = None
+    # Solo en las partes, para contar en la original cómo se repartió.
+    lineas: list[LineaDeLaParte] = []
+    importe_sin_iva: str | None = None
+    moneda: str | None = None
+    numero_pedido_sap: str | None = None
+    fecha_entrega_prevista: date | None = None
+    fecha_entrega_real: date | None = None
+
+
 class SalidaNecesidad(ResumenNecesidad):
     descripcion: str
     motivo_cancelacion: str | None
@@ -148,6 +222,9 @@ class SalidaNecesidad(ResumenNecesidad):
     historial: list[SalidaCambioEstado]
     # CU-003: pasó a otro peticionario al dar de baja al anterior.
     cambios_peticionario: list[SalidaCambioPeticionario]
+    cambios_datos: list[SalidaCambioDatos] = []
+    # Todos los .eml de solicitud de ofertas: el primero y los de pedir a más proveedores.
+    solicitudes_eml: list[SalidaAdjunto] = []
     proveedores_solicitados: list[ProveedorResumen]
     solicitud_eml: SalidaAdjunto | None
     oferta_adjudicada_id: int | None
@@ -171,13 +248,18 @@ class SalidaNecesidad(ResumenNecesidad):
     recordatorio_enviado_en: datetime | None
     # Último aviso a los avisados del pedido SAP (vacío = sin enviar todavía).
     aviso_pedido_sap_en: datetime | None
-    # Solo al confirmar el paso 5, si no se ha podido enviar el aviso.
+    # La necesidad repartida de la que sale (si es una parte) y sus partes (si está repartida),
+    # ADR 0017.
+    origen: NecesidadEnlazada | None = None
+    partes: list[NecesidadEnlazada] = []
+    # Solo al confirmar el paso 5, si no se ha podido enviar el aviso; también al repartir.
     avisos: list[str] = []
 
 
 class SalidaBorrador(BaseModel):
     asunto: str
     cuerpo: str
+    idioma: Idioma
     avisos: list[str]
     con_ia: bool
 
@@ -213,14 +295,29 @@ def _adjunto(a) -> dict:
     }
 
 
-def _resumen(n, estado_desde: datetime | None) -> dict:
+def _resumen(n, estado_desde: datetime | None, ofertas_partes: dict | None = None) -> dict:
+    """`ofertas_partes`: {id de la parte: su oferta}, ya cargadas para todo el panel; sin él, se
+    cargan las de esta necesidad."""
+    if ofertas_partes is None:
+        ofertas_partes = reparto.ofertas_de_las_partes(object_session(n), n.partes)
+    # A un proveedor cuya parte se canceló no se le compró nada.
+    proveedores_reparto = [
+        ofertas_partes[p.id].proveedor
+        for p in n.partes
+        if p.estado != "cancelada" and p.id in ofertas_partes
+    ]
+    # Una repartida cerrada lo está desde que se cerró su última parte.
+    estado_desde = reparto.cerrada_desde(n) or estado_desde
     return {
         "id": n.id,
         "codigo": n.codigo,
         "titulo": n.titulo,
         "proyecto": n.proyecto,
         "estado": n.estado,
-        "estado_texto": ESTADOS[n.estado],
+        "estado_texto": reparto.texto_estado(n),
+        "reparto_cerrado": reparto.cierre(n),
+        "codigos_partes": [p.codigo for p in n.partes],
+        "proveedores_reparto": [_proveedor(p) for p in proveedores_reparto],
         "peticionario": _peticionario(n.peticionario),
         "creada_en": n.creada_en.isoformat(),
         "fecha_entrega_prevista": _iso(n.fecha_entrega_prevista),
@@ -232,12 +329,14 @@ def _resumen(n, estado_desde: datetime | None) -> dict:
 
 
 def _a_dict(n) -> dict:
+    # Las ofertas de sus partes, una vez para el resumen y la tabla del reparto.
+    ofertas_partes = reparto.ofertas_de_las_partes(object_session(n), n.partes)
     eml = n.ultimo_adjunto("solicitud")
     correo_adjudicacion = n.ultimo_adjunto("adjudicacion")
     pedido = n.ultimo_adjunto("pedido_sap")
     correo_pedido = n.ultimo_adjunto("envio_pedido")
     return {
-        **_resumen(n, n.historial[-1].cambiado_en if n.historial else None),
+        **_resumen(n, n.historial[-1].cambiado_en if n.historial else None, ofertas_partes),
         "descripcion": n.descripcion,
         "motivo_cancelacion": n.motivo_cancelacion,
         "motivo_pocos_proveedores": n.motivo_pocos_proveedores,
@@ -265,6 +364,16 @@ def _a_dict(n) -> dict:
             for s in sorted(n.solicitados, key=lambda s: clave_orden(s.proveedor.nombre))
         ],
         "solicitud_eml": _adjunto(eml) if eml else None,
+        "solicitudes_eml": [_adjunto(a) for a in n.adjuntos if a.tipo == "solicitud"],
+        "cambios_datos": [
+            {
+                "que": c.que,
+                "detalle": c.detalle,
+                "peticionario": _peticionario(c.peticionario),
+                "cambiado_en": c.cambiado_en.isoformat(),
+            }
+            for c in n.cambios_datos
+        ],
         "oferta_adjudicada_id": n.oferta_adjudicada_id,
         "fecha_entrega_inicial": _iso(n.fecha_entrega_inicial),
         "plazo_entrega_relativo": adjudicacion.plazo_relativo(n),
@@ -288,7 +397,38 @@ def _a_dict(n) -> dict:
         "comentario_entrega": n.comentario_entrega,
         "recordatorio_enviado_en": _iso(n.recordatorio_enviado_en),
         "aviso_pedido_sap_en": _iso(n.aviso_pedido_sap_en),
+        "origen": _enlazada(n.origen) if n.origen else None,
+        "partes": [_enlazada(p, ofertas_partes) for p in n.partes],
     }
+
+
+def _enlazada(n, ofertas_partes: dict | None = None) -> dict:
+    """La original de una parte o, con `ofertas_partes` ({id de la parte: su oferta}), una parte
+    de una repartida, con lo necesario para contar cómo se repartió."""
+    datos = {
+        "id": n.id,
+        "codigo": n.codigo,
+        "estado": n.estado,
+        "estado_texto": reparto.texto_estado(n),
+    }
+    if ofertas_partes is not None:
+        # Una parte: lo necesario para contar en la original cómo se repartió.
+        oferta = n.oferta_adjudicada or ofertas_partes.get(n.id)
+        proveedor = oferta.proveedor if oferta else None
+        datos |= {
+            "proveedor": proveedor.nombre if proveedor else None,
+            "proveedor_id": proveedor.id if proveedor else None,
+            "lineas": [
+                {"descripcion": li.descripcion, "cantidad": texto_decimal(li.cantidad)}
+                for li in (oferta.lineas if oferta else [])
+            ],
+            "importe_sin_iva": texto_decimal(oferta.importe_sin_iva, 2) if oferta else None,
+            "moneda": oferta.moneda if oferta else None,
+            "numero_pedido_sap": n.numero_pedido_sap,
+            "fecha_entrega_prevista": _iso(n.fecha_entrega_prevista),
+            "fecha_entrega_real": _iso(n.fecha_entrega_real),
+        }
+    return datos
 
 
 def _leer_subidos(lista):
@@ -321,9 +461,35 @@ def _no_existe():
     return respuesta_error(404, "no_encontrado", "La necesidad no existe.")
 
 
-def _enviar_archivo(adjunto):
+# Lo que el navegador muestra sin ejecutar nada. Ni HTML ni SVG: abiertos desde
+# ReMate podrían ejecutar código en su dirección. Se sirve con el tipo guardado y `nosniff`, así
+# que un HTML que diga ser un PDF no se ejecuta.
+SE_ABREN = {"application/pdf", "image/png", "image/jpeg", "image/gif", "image/webp"}
+# Con un tipo genérico («application/octet-stream», el de los adjuntos de un .msg que no lo dice),
+# el de la extensión, si es uno de los que se abren. Se sirve con ese tipo y `nosniff`.
+POR_EXTENSION = {
+    ".pdf": "application/pdf",
+    ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".gif": "image/gif",
+    ".webp": "image/webp",
+}
+
+
+def _tipo_para_abrir(adjunto) -> str | None:
+    tipo = adjunto.tipo_mime.split(";")[0].strip().lower()
+    if tipo in SE_ABREN:
+        return tipo
+    if tipo in ("", "application/octet-stream"):
+        return POR_EXTENSION.get(PurePath(adjunto.nombre_archivo).suffix.lower())
+    return None
+
+
+def _archivo_en_disco(adjunto):
+    """(ruta, None) si el archivo se puede servir; si no, (None, la respuesta de error)."""
     if adjunto.caducado_en is not None:
-        return respuesta_error(
+        return None, respuesta_error(
             410,
             "archivo_caducado",
             "El archivo se eliminó por antigüedad (ADR 0014): búscalo en Outlook o en SAP.",
@@ -331,11 +497,19 @@ def _enviar_archivo(adjunto):
     ruta = archivos.ruta_absoluta(_raiz_archivos(), adjunto.ruta)
     if not ruta.is_file():
         current_app.logger.error("Falta en disco el adjunto %s (%s)", adjunto.id, adjunto.ruta)
-        return respuesta_error(404, "no_encontrado", "El archivo no está en el servidor.")
+        return None, respuesta_error(404, "no_encontrado", "El archivo no está en el servidor.")
+    return ruta, None
+
+
+def _enviar_archivo(adjunto, abrir: bool = False):
+    ruta, error = _archivo_en_disco(adjunto)
+    if error:
+        return error
+    en_linea = _tipo_para_abrir(adjunto) if abrir else None
     return send_file(
         ruta,
-        mimetype=adjunto.tipo_mime,
-        as_attachment=True,
+        mimetype=en_linea or adjunto.tipo_mime,
+        as_attachment=en_linea is None,
         download_name=adjunto.nombre_archivo,
     )
 
@@ -346,9 +520,18 @@ ERRORES_ESTADO = {**ERRORES, 409: RespuestaError}
 
 @bp.get("/necesidades", responses={200: ResumenNecesidad})
 def listar_necesidades():
-    """Panel provisional: todas las necesidades, de la más reciente a la más antigua."""
+    """Panel: todas las necesidades, de la más reciente a la más antigua. Las partes de una
+    repartida con todas sus partes cerradas no salen: se ven dentro de la original (ADR 0017)."""
     with _sesion() as sesion:
-        return [_resumen(n, fecha) for n, fecha in necesidades.listar(sesion)]
+        filas = necesidades.listar(sesion)
+        ofertas_partes = reparto.ofertas_de_las_partes(
+            sesion, [parte for n, _ in filas for parte in n.partes]
+        )
+        return [
+            _resumen(n, fecha, ofertas_partes)
+            for n, fecha in filas
+            if n.origen is None or reparto.cierre(n.origen) is None
+        ]
 
 
 @bp.post("/necesidades", responses={201: SalidaNecesidad, 409: RespuestaError, **ERRORES})
@@ -439,13 +622,16 @@ def confirmar_pedido_en_sap(path: RutaNecesidad, body: EntradaPedidoEnSap):
 
 @bp.post("/necesidades/<int:id>/adjuntos", responses={201: SalidaAdjunto, **ERRORES_ESTADO})
 def anadir_adjuntos(path: RutaNecesidad, form: FormularioAdjuntos):
-    """Añade adjuntos a la necesidad (solo en «Necesidad creada»)."""
+    """Añade adjuntos a la necesidad: en «Necesidad creada» o después de pedir
+    ofertas y hasta adjudicar, con `peticionario_id` (va al historial)."""
     subidos, error = _leer_subidos(form.adjuntos)
     if error:
         return error
     with _sesion() as sesion:
         try:
-            nuevos = necesidades.anadir_adjuntos(sesion, _raiz_archivos(), path.id, subidos)
+            nuevos = necesidades.anadir_adjuntos(
+                sesion, _raiz_archivos(), path.id, subidos, form.peticionario_id
+            )
         except ArchivoDemasiadoGrande as e:
             return _demasiado_grande(e)
         if nuevos is None:
@@ -454,24 +640,45 @@ def anadir_adjuntos(path: RutaNecesidad, form: FormularioAdjuntos):
 
 
 @bp.get("/necesidades/<int:id>/adjuntos/<int:adjunto_id>", responses=ERRORES_DESCARGA)
-def descargar_adjunto(path: RutaAdjunto):
-    """Descarga un adjunto con su nombre original."""
+def descargar_adjunto(path: RutaAdjunto, query: ConsultaAdjunto):
+    """Descarga un adjunto con su nombre original. Con `abrir=true`, un PDF o una imagen se
+    abre en el navegador (los adjuntos de las ofertas)."""
     with _sesion() as sesion:
         adjunto = necesidades.obtener_adjunto(sesion, path.id, path.adjunto_id)
         if adjunto is None:
             return respuesta_error(404, "no_encontrado", "El adjunto no existe.")
-        return _enviar_archivo(adjunto)
+        return _enviar_archivo(adjunto, abrir=query.abrir)
+
+
+@bp.get(
+    "/necesidades/<int:id>/adjuntos/<int:adjunto_id>/vista",
+    responses={200: None, **ERRORES_DESCARGA},
+)
+def ver_adjunto(path: RutaAdjunto):
+    """Vista previa de un archivo de una oferta sin descargarlo: `{tipo, …}` con
+    `tipo` `pdf`, `imagen`, `correo` (`de`, `fecha`, `asunto`, `cuerpo`, `adjuntos`), `texto`
+    (`texto`), `tabla` (`hojas`: `{nombre, filas, mas_filas}`) o `no_disponible` (`motivo`).
+    `410` si se borró por antigüedad."""
+    with _sesion() as sesion:
+        adjunto = necesidades.obtener_adjunto(sesion, path.id, path.adjunto_id)
+        if adjunto is None:
+            return respuesta_error(404, "no_encontrado", "El adjunto no existe.")
+        ruta, error = _archivo_en_disco(adjunto)
+        if error:
+            return error
+        return vista_previa.vista(adjunto, ruta)
 
 
 @bp.post(
     "/necesidades/<int:id>/solicitud/borrador",
     responses={200: SalidaBorrador, **ERRORES_ESTADO},
 )
-def borrador_solicitud(path: RutaNecesidad, body: EntradaBorrador):
-    """CU-002 — La IA redacta qué se pide; la aplicación pone el resto del correo."""
+def borrador_solicitud(path: RutaNecesidad, body: EntradaBorrador, query: ConsultaIdioma):
+    """CU-002 — La IA redacta qué se pide; la aplicación pone el resto del correo. Con
+    `idioma=en`, en inglés (pestaña «Inglés»)."""
     with _sesion() as sesion:
         datos = solicitudes.borrador(
-            sesion, current_app.config["REMATE"], path.id, body.adjunto_ids
+            sesion, current_app.config["REMATE"], path.id, body.adjunto_ids, query.idioma
         )
         if datos is None:
             return _no_existe()
@@ -502,6 +709,70 @@ def generar_solicitud(path: RutaNecesidad, body: EntradaSolicitud):
         if necesidad is None:
             return _no_existe()
         current_app.logger.info("Solicitud de ofertas generada: %s", necesidad.codigo)
+        return _a_dict(necesidad)
+
+
+@bp.patch("/necesidades/<int:id>/descripcion", responses={200: SalidaNecesidad, **ERRORES_ESTADO})
+def cambiar_descripcion(path: RutaNecesidad, body: EntradaDescripcion):
+    """Cambia la descripción después de pedir ofertas y hasta adjudicar (va al historial).
+    `409` fuera de «En cotización» y «En evaluación» o en una parte de un reparto."""
+    with _sesion() as sesion:
+        necesidad = necesidades.cambiar_descripcion(
+            sesion, path.id, descripcion=body.descripcion, peticionario_id=body.peticionario_id
+        )
+        if necesidad is None:
+            return _no_existe()
+        current_app.logger.info("Descripción cambiada: %s", necesidad.codigo)
+        return _a_dict(necesidad)
+
+
+@bp.post(
+    "/necesidades/<int:id>/solicitud/ampliacion/borrador",
+    responses={200: SalidaBorrador, **ERRORES_ESTADO},
+)
+def borrador_ampliacion(path: RutaNecesidad, body: EntradaBorrador, query: ConsultaIdioma):
+    """El correo para pedir oferta a más proveedores: el mismo que el de la solicitud."""
+    with _sesion() as sesion:
+        datos = solicitudes.borrador(
+            sesion,
+            current_app.config["REMATE"],
+            path.id,
+            body.adjunto_ids,
+            query.idioma,
+            ampliacion=True,
+        )
+        if datos is None:
+            return _no_existe()
+        return datos
+
+
+@bp.post(
+    "/necesidades/<int:id>/solicitud/ampliacion",
+    responses={200: SalidaNecesidad, **ERRORES_ESTADO},
+)
+def ampliar_solicitud(path: RutaNecesidad, body: EntradaAmpliacion):
+    """Pide oferta a más proveedores hasta adjudicar: un .eml nuevo solo con ellos en CCO
+    (se descarga de `solicitudes_eml`). `400` si a alguno ya se le pidió."""
+    with _sesion() as sesion:
+        try:
+            necesidad = solicitudes.ampliar(
+                sesion,
+                _raiz_archivos(),
+                path.id,
+                peticionario_id=body.peticionario_id,
+                proveedor_ids=body.proveedor_ids,
+                adjunto_ids=body.adjunto_ids,
+                cuerpo=body.cuerpo,
+            )
+        except ArchivoDemasiadoGrande:
+            return respuesta_error(
+                413,
+                "archivo_demasiado_grande",
+                "Con los adjuntos elegidos, el correo supera los 25 MB: quita alguno.",
+            )
+        if necesidad is None:
+            return _no_existe()
+        current_app.logger.info("Solicitud de ofertas ampliada: %s", necesidad.codigo)
         return _a_dict(necesidad)
 
 

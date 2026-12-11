@@ -59,6 +59,10 @@ export async function pedirArchivo(ruta, cuerpo) {
   return { blob: await respuesta.blob(), nombre }
 }
 
+// `idioma` ('es' o 'en') de la pestaña de un correo a un proveedor: sin él, la API
+// usa el de siempre (el del proveedor o español).
+export const conIdioma = (ruta, idioma) => (idioma ? `${ruta}?idioma=${idioma}` : ruta)
+
 export function enviarJson(ruta, metodo, cuerpo) {
   return pedirJson(ruta, {
     method: metodo,

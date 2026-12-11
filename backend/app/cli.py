@@ -10,6 +10,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from werkzeug.security import generate_password_hash
 
 from app import fechas
+from app.integraciones import ia
 from app.integraciones.correo_saliente import ErrorCorreo
 from app.modelos.listas import Peticionario, Proveedor
 from app.modelos.necesidades import Necesidad
@@ -129,12 +130,15 @@ def registrar_comandos(app) -> None:
             click.echo("No hay casos: cada subcarpeta necesita un esperado.json.", err=True)
             raise SystemExit(1)
         for resultado in resultados:
-            if resultado.bien:
-                click.echo(f"BIEN   {resultado.caso}")
-                continue
-            click.echo(f"FALLA  {resultado.caso}")
-            for linea in [resultado.error] if resultado.error else resultado.diferencias:
-                click.echo(f"       - {linea}")
+            click.echo(f"{'BIEN ' if resultado.bien else 'FALLA'}  {resultado.caso}")
+            if not resultado.bien:
+                for linea in [resultado.error] if resultado.error else resultado.diferencias:
+                    click.echo(f"       - {linea}")
+            # Si la salida se acerca al máximo, la respuesta podría quedar cortada.
+            for entrada, salida in resultado.tokens:
+                cerca = salida >= ia.MAXIMO_SALIDA * 0.8
+                aviso = f" (cerca del máximo de {ia.MAXIMO_SALIDA})" if cerca else ""
+                click.echo(f"       tokens: entrada {entrada}, salida {salida}{aviso}")
         bien = sum(r.bien for r in resultados)
         click.echo(f"{bien} de {len(resultados)} casos bien.")
         if bien < len(resultados):
@@ -154,7 +158,8 @@ def registrar_comandos(app) -> None:
     @app.cli.command("vaciar-listas")
     @click.option("--si", is_flag=True, help="No pedir confirmación.")
     def vaciar_listas_comando(si: bool):
-        """Solo desarrollo: borra todos los proveedores y peticionarios y reinicia los id."""
+        """Solo desarrollo: borra todos los proveedores (con sus etiquetas) y peticionarios y
+        reinicia los id."""
         if current_app.config["REMATE"].entorno != "development":
             click.echo("Este comando solo se puede usar con APP_ENV=development.", err=True)
             raise SystemExit(1)
@@ -175,8 +180,10 @@ def registrar_comandos(app) -> None:
             sesion.execute(
                 text(
                     "TRUNCATE peticionarios, proveedores, necesidades, adjuntos, cambios_estado, "
-                    "cambios_peticionario, "
-                    "proveedores_solicitados, ofertas, lineas_oferta, retrasos "
+                    "cambios_peticionario, cambios_datos, "
+                    "proveedores_solicitados, ofertas, lineas_oferta, retrasos, "
+                    # Las etiquetas son de la lista de proveedores.
+                    "proveedor_etiquetas, etiquetas "
                     "RESTART IDENTITY"
                 )
             )

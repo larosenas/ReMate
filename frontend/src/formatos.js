@@ -7,6 +7,11 @@ export function importe(texto) {
   return Number(texto).toLocaleString('es-ES', { minimumFractionDigits: 2, maximumFractionDigits: 4, useGrouping: 'always' })
 }
 
+// Cantidad de una línea: "1500" → "1.500", "2.5" → "2,5".
+export function cantidad(texto) {
+  return Number(texto).toLocaleString('es-ES', { maximumFractionDigits: 3, useGrouping: 'always' })
+}
+
 // Monedas de los desplegables, con su símbolo (ADR 0010). ReMate no convierte importes.
 export const MONEDAS = [
   ['EUR', '€'],
@@ -52,7 +57,7 @@ export function fechaHora(iso) {
   return `${fechaCorta(iso)} ${dosCifras(d.getHours())}:${dosCifras(d.getMinutes())}`
 }
 
-// Lo que escribe el ingeniero → texto decimal para la API. Admite «1.250,50», «1250,50»,
+// Lo que se escribe en un campo numérico → texto decimal para la API. Admite «1.250,50», «1250,50»,
 // «2,5», «1250.50» y «1.250» (con punto de miles). Devuelve null si está vacío y NaN si no es un
 // número o es ambiguo («1,250.50»). `decimales` limita las cifras decimales (como la API).
 export function aDecimal(texto, decimales = 4) {
@@ -91,3 +96,16 @@ export function diasMedios(dias, conRetraso = false) {
 export function porcentajeConRetraso({ pedidos, con_retraso }) {
   return pedidos ? Math.round((100 * con_retraso) / pedidos) : 0
 }
+
+// Texto para comparar sin mayúsculas, tildes ni espacios sobrantes, como la clave de una etiqueta
+// en el backend (`clave_orden`: sin ninguna marca y en minúsculas «plegadas», con «ß» = «ss»):
+// «  Estampación » y «estampacion» son la misma.
+export const claveEtiqueta = (texto) =>
+  texto
+    .normalize('NFD')
+    .replace(/\p{Mn}/gu, '')
+    .toLowerCase()
+    .replace(/ß/g, 'ss')
+    .split(/\s+/)
+    .filter(Boolean)
+    .join(' ')

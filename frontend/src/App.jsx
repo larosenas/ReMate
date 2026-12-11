@@ -42,7 +42,7 @@ export default function App() {
       {pathname === '/' && <Onda />}
       <footer className={pathname === '/' ? 'bg-marca-oscuro text-white/70' : 'border-t border-slate-200 text-slate-500'}>
         <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-x-6 gap-y-2 px-4 py-4 text-xs sm:px-6">
-          <p>ReMate, desarrollado por Laro Señas</p>
+          <p>ReMate {import.meta.env.VITE_REMATE_VERSION}, desarrollado por Laro Señas</p>
           {/* Modo admin (ADR 0015): enlace discreto, del color del pie. Protege la contraseña, no el enlace. */}
           <Link to="/admin" className="hover:underline">
             admin

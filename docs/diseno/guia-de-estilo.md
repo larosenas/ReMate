@@ -37,9 +37,11 @@ Definidos como variables de Tailwind en `frontend/src/index.css` (`@theme`); se 
 
 - **Cabecera:** barra de acero de 72 px con una línea fina debajo en degradado de `marca-acento-oscuro` a `marca-acento-claro`. A la izquierda, el logotipo; a la derecha, los enlaces en blanco atenuado, con la página actual en blanco y subrayada en petróleo, y «Nueva necesidad», la acción principal, como botón. En el móvil, los enlaces pasan a una segunda fila que se desplaza en horizontal.
 - **Botón principal:** fondo `marca-acento`, texto blanco, esquinas ligeramente redondeadas y sombra suave.
-- **Etiqueta de estado:** en curso, fondo `marca-tarjeta` con texto blanco; entregada, verde; cancelada, gris.
+- **Etiqueta de estado:** en curso, fondo `marca-tarjeta` con texto blanco; entregada, verde; cancelada, gris; repartida, azul claro (`sky-100` con texto `sky-900`), como el recuadro de las partes en el detalle. En la pista del proceso, una repartida tiene los pasos 1 a 3 hechos y en gris apagado, como una cancelada.
+- **Etiquetas de proveedores:** píldoras redondeadas con un color de una paleta de 10 tonos suaves con texto oscuro, que se leen bien todos; el color va siempre con el nombre.
+- **Correos por idioma:** encima del cuerpo de cada correo, dos pestañas, «Español» e «Inglés».
 - **Decoración:** una onda con el degradado de petróleo al pie del panel, unida al pie de acero. Solo en la página de inicio: nunca sobre formularios ni tablas, para no restar legibilidad.
-- **Pie:** «ReMate, desarrollado por Laro Señas», el enlace «admin» a la derecha, del mismo color tenue, y el estado del servidor, discreto si todo va bien.
+- **Pie:** «ReMate X.Y.Z, desarrollado por Laro Señas», con la versión del archivo `VERSION` (ADR 0018), el enlace «admin» a la derecha, del mismo color tenue, y el estado del servidor, discreto si todo va bien.
 
 ## Patrones de la interfaz
 

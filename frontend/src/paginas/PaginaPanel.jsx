@@ -7,25 +7,29 @@ import { Link, useNavigate, useSearchParams } from 'react-router'
 import { listarNecesidades } from '../api/necesidades.js'
 import EtiquetaEstado from '../componentes/EtiquetaEstado.jsx'
 import PistaProceso from '../componentes/PistaProceso.jsx'
-import { ESTADOS } from '../estados.js'
+import { CERRADOS, ESTADOS, estadoVisible } from '../estados.js'
 import { fechaCorta, hoyIso } from '../formatos.js'
 
 const CAMPOS = ['estado', 'peticionario', 'proveedor', 'desde', 'hasta', 'texto']
 const EN_CURSO = 'en_curso'
-const CERRADOS = ['entregado', 'cancelada']
+
+// Proveedor adjudicado o, en una repartida, los de sus partes.
+const proveedoresDe = (n) => (n.proveedor_adjudicado ? [n.proveedor_adjudicado] : (n.proveedores_reparto ?? []))
+const nombresProveedores = (n) => proveedoresDe(n).map((p) => p.nombre).join(', ')
 
 function Estado({ necesidad }) {
+  const estado = estadoVisible(necesidad)
   return (
     <div className="grid justify-items-start gap-1.5">
       <div className="flex flex-wrap items-baseline gap-x-2">
-        <EtiquetaEstado estado={necesidad.estado} texto={necesidad.estado_texto} />
+        <EtiquetaEstado estado={estado} texto={necesidad.estado_texto} />
         {/* Cuándo pasó a ese estado. */}
         {necesidad.estado_desde && (
           <span className="text-xs text-slate-500 tabular-nums">desde {fechaCorta(necesidad.estado_desde)}</span>
         )}
       </div>
       {/* De una cancelada el listado no sabe en qué paso se quedó: sin pista. */}
-      {necesidad.estado !== 'cancelada' && <PistaProceso estado={necesidad.estado} compacta />}
+      {estado !== 'cancelada' && <PistaProceso estado={estado} compacta />}
     </div>
   )
 }
@@ -50,12 +54,15 @@ function cumple(n, filtros) {
   const texto = normalizar(filtros.texto.trim())
   return (
     (!filtros.estado ||
-      (filtros.estado === EN_CURSO ? !CERRADOS.includes(n.estado) : n.estado === filtros.estado)) &&
+      (filtros.estado === EN_CURSO
+        ? !CERRADOS.includes(n.estado)
+        : [n.estado, estadoVisible(n)].includes(filtros.estado))) &&
     (!filtros.peticionario || String(n.peticionario.id) === filtros.peticionario) &&
-    (!filtros.proveedor || String(n.proveedor_adjudicado?.id) === filtros.proveedor) &&
+    (!filtros.proveedor || proveedoresDe(n).some((p) => String(p.id) === filtros.proveedor)) &&
     (!filtros.desde || diaDe(n.creada_en) >= filtros.desde) &&
     (!filtros.hasta || diaDe(n.creada_en) <= filtros.hasta) &&
-    (!texto || normalizar(`${n.codigo} ${n.titulo} ${n.proyecto}`).includes(texto))
+    // Una repartida también se encuentra por el código de sus partes.
+    (!texto || normalizar([n.codigo, n.titulo, n.proyecto, ...(n.codigos_partes ?? [])].join(' ')).includes(texto))
   )
 }
 
@@ -182,7 +189,7 @@ export default function PaginaPanel() {
 
   // Los que aparecen en las necesidades (también los desactivados), de la A a la Z.
   const peticionarios = distintos((necesidades ?? []).map((n) => n.peticionario), 'nombre_completo')
-  const proveedores = distintos((necesidades ?? []).map((n) => n.proveedor_adjudicado), 'nombre')
+  const proveedores = distintos((necesidades ?? []).flatMap(proveedoresDe), 'nombre')
   const filtradas = (necesidades ?? []).filter((n) => cumple(n, filtros))
   const filtrando = filtradas.length !== necesidades?.length
   const enCurso = filtradas.filter((n) => !CERRADOS.includes(n.estado)).length
@@ -222,7 +229,7 @@ export default function PaginaPanel() {
       )}
       {necesidades?.length > 0 && filtradas.length === 0 && (
         <div className="rounded-lg border border-dashed border-slate-300 px-6 py-10 text-center text-slate-600">
-          Ninguna necesidad cumple estos filtros. Cambia algún filtro o quítalos.
+          Ninguna necesidad cumple estos filtros.
         </div>
       )}
       {filtradas.length > 0 && (
@@ -261,7 +268,7 @@ export default function PaginaPanel() {
                     <p className="text-slate-600">{n.proyecto}</p>
                   </td>
                   <td className="py-4 pr-4">{n.peticionario.nombre_completo}</td>
-                  <td className="py-4 pr-4">{n.proveedor_adjudicado?.nombre ?? <span className="text-slate-400">—</span>}</td>
+                  <td className="py-4 pr-4">{nombresProveedores(n) || <span className="text-slate-400">—</span>}</td>
                   <td className="py-4 pr-4 tabular-nums">{n.fecha_entrega_prevista ? fechaCorta(n.fecha_entrega_prevista) : '—'}</td>
                   <td className="py-4">
                     <Estado necesidad={n} />
@@ -284,7 +291,7 @@ export default function PaginaPanel() {
                   <p className="mt-1 font-medium">{n.titulo}</p>
                   <p className="text-sm text-slate-600">
                     {n.proyecto}, {n.peticionario.nombre_completo}
-                    {n.proveedor_adjudicado && `. Proveedor: ${n.proveedor_adjudicado.nombre}`}
+                    {nombresProveedores(n) && `. Proveedor: ${nombresProveedores(n)}`}
                   </p>
                   <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
                     <Estado necesidad={n} />

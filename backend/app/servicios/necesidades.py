@@ -13,13 +13,21 @@ from pathlib import Path
 
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session, joinedload
+from sqlalchemy.orm import Session, joinedload, selectinload
 
 from app.integraciones import archivos
 from app.modelos.listas import Peticionario
-from app.modelos.necesidades import ESTADOS, Adjunto, CambioEstado, CodigoBorrado, Necesidad
+from app.modelos.necesidades import (
+    CERRADOS,
+    ESTADOS,
+    Adjunto,
+    CambioDatos,
+    CambioEstado,
+    CodigoBorrado,
+    Necesidad,
+)
 from app.modelos.ofertas import Oferta
-from app.servicios.listas import DatosNoValidos, peticionario_activo
+from app.servicios.listas import DatosNoValidos, caracteres_guardables, peticionario_activo
 
 ZONA_HORARIA = "Europe/Madrid"
 INTENTOS_CODIGO = 5
@@ -55,12 +63,21 @@ def necesidad_en(
     return necesidad
 
 
+def codigo_para_proveedores(necesidad: Necesidad) -> str:
+    """El código que ven los proveedores. En una parte de un reparto, el de la original: la letra
+    (`-A`, `-B`…) es interna y los proveedores no deben saber que se ha repartido
+    (ADR 0017)."""
+    return necesidad.origen.codigo if necesidad.origen is not None else necesidad.codigo
+
+
 def asunto_correos(necesidad: Necesidad) -> str:
     """Asunto de todos los correos de la necesidad (petición de ofertas, adjudicación, pedido SAP y
     recordatorio): `AAAAMMDDNN | Proyecto | Título`, sin añadir nada al final, para que el cliente
     de correo los agrupe en la misma conversación. El título y el proyecto
-    solo se pueden cambiar antes de pedir ofertas, así que el asunto no cambia después."""
-    return f"{necesidad.codigo} | {necesidad.proyecto} | {necesidad.titulo}"
+    solo se pueden cambiar antes de pedir ofertas, así que el asunto no cambia después. En una
+    parte, con el código de la original (también los internos, para que sigan en la misma
+    conversación; su cuerpo dice qué parte es)."""
+    return f"{codigo_para_proveedores(necesidad)} | {necesidad.proyecto} | {necesidad.titulo}"
 
 
 def firma(necesidad: Necesidad, empresa: str, despedida: str = "Un saludo,") -> str:
@@ -77,7 +94,8 @@ def _texto(
     maximo: int | None = None,
     una_linea: bool = False,
 ) -> str:
-    limpio = (valor or "").strip()
+    # El nulo o un sustituto suelto darían un 500 al guardar.
+    limpio = caracteres_guardables((valor or "").strip(), campo)
     if una_linea:
         # El título y el proyecto van en el asunto de los correos, que no admite saltos de línea.
         limpio = " ".join(limpio.split())
@@ -106,10 +124,15 @@ def _ahora_en_madrid(sesion: Session) -> datetime:
 
 def siguiente_codigo(sesion: Session, dia: datetime) -> str:
     prefijo = dia.strftime("%Y%m%d")
-    # También los de las necesidades borradas con el modo admin: no se reutilizan (ADR 0015).
+    # También los de las necesidades borradas con el modo admin: no se reutilizan (ADR 0015). Los
+    # de las hijas de una repartida (AAAAMMDDNN-A, ADR 0017) no cuentan: son de su original.
     ultimo = max(
         (
-            sesion.scalar(select(func.max(modelo.codigo)).where(modelo.codigo.startswith(prefijo)))
+            sesion.scalar(
+                select(func.max(modelo.codigo)).where(
+                    modelo.codigo.startswith(prefijo), func.length(modelo.codigo) == 10
+                )
+            )
             or ""
             for modelo in (Necesidad, CodigoBorrado)
         ),
@@ -195,18 +218,83 @@ def _guardar_adjuntos(
     return nuevos
 
 
-def anadir_adjuntos(
-    sesion: Session, raiz_archivos: Path, necesidad_id: int, adjuntos: list[ArchivoSubido]
-) -> list[Adjunto] | None:
-    """Añade adjuntos a una necesidad en «Necesidad creada» (CU-002, paso 4). None si no existe."""
-    necesidad = sesion.get(Necesidad, necesidad_id, with_for_update=True)
+# Después de pedir ofertas y hasta adjudicar se puede cambiar la descripción,
+# añadir adjuntos y pedir oferta a más proveedores, sin volver atrás de estado.
+ESTADOS_EDITABLES = ("en_cotizacion", "en_evaluacion")
+
+
+def editable(sesion: Session, necesidad_id: int, que: str) -> Necesidad | None:
+    """La necesidad bloqueada, si se puede editar después de pedir ofertas; None si no existe.
+    En una parte de un reparto no: sus datos y sus adjuntos son los de la original."""
+    # Se vuelve a leer al bloquear, como en `necesidad_en`: si ya estaba cargada en la sesión,
+    # sin `populate_existing` se comprobaría un estado antiguo.
+    necesidad = sesion.get(Necesidad, necesidad_id, with_for_update=True, populate_existing=True)
     if necesidad is None:
         return None
-    if necesidad.estado != "necesidad_creada":
-        raise TransicionNoPermitida("Solo se añaden adjuntos en «Necesidad creada».")
+    # Tras repartir no se edita en ningún sitio: ni en las partes ni en la original, que pasa a
+    # «Repartida» (ADR 0017).
+    if necesidad.necesidad_origen_id is not None or necesidad.estado == "repartida":
+        raise TransicionNoPermitida(f"Esta necesidad ya se ha repartido: no se puede {que}.")
+    if necesidad.estado not in ESTADOS_EDITABLES:
+        raise TransicionNoPermitida(
+            f"Para {que}, la necesidad tiene que estar entre pedir ofertas y adjudicar."
+        )
+    return necesidad
+
+
+def apuntar_cambio(necesidad: Necesidad, peticionario, que: str, detalle: str | None = None):
+    """El cambio en el historial de la necesidad. Se guarda con el resto, al confirmar."""
+    necesidad.cambios_datos.append(CambioDatos(peticionario=peticionario, que=que, detalle=detalle))
+
+
+def anadir_adjuntos(
+    sesion: Session,
+    raiz_archivos: Path,
+    necesidad_id: int,
+    adjuntos: list[ArchivoSubido],
+    peticionario_id: int | None = None,
+) -> list[Adjunto] | None:
+    """Añade adjuntos a una necesidad en «Necesidad creada» (CU-002, paso 4) o
+    después de pedir ofertas y hasta adjudicar, diciendo quién (va al historial). None si no
+    existe."""
+    # Bloqueada y releída antes de decidir: si otra persona pide ofertas, adjudica o cancela a la
+    # vez, se ve el estado nuevo.
+    necesidad = sesion.get(Necesidad, necesidad_id, with_for_update=True, populate_existing=True)
+    if necesidad is None:
+        return None
+    if necesidad.estado == "necesidad_creada":
+        peticionario = None
+    else:
+        necesidad = editable(sesion, necesidad_id, "añadir adjuntos")
+        peticionario = peticionario_activo(
+            sesion, peticionario_id, "Elige quién añade los adjuntos."
+        )
     for adjunto in adjuntos:
         archivos.comprobar_tamano(adjunto.nombre, len(adjunto.datos))
+    if peticionario is not None and adjuntos:
+        detalle = ", ".join(a.nombre[:255] for a in adjuntos)
+        apuntar_cambio(necesidad, peticionario, "adjuntos", detalle)
     return _guardar_adjuntos(sesion, raiz_archivos, necesidad, adjuntos)
+
+
+def cambiar_descripcion(
+    sesion: Session, necesidad_id: int, *, descripcion: str | None, peticionario_id: int | None
+) -> Necesidad | None:
+    """Cambia la descripción después de pedir ofertas y hasta adjudicar (va al historial).
+    El título y el proyecto no cambian: van en el asunto de todos los correos. None si no existe."""
+    necesidad = editable(sesion, necesidad_id, "cambiar la descripción")
+    if necesidad is None:
+        return None
+    descripcion = _texto(descripcion, "descripcion", "La descripción es obligatoria.")
+    peticionario = peticionario_activo(
+        sesion, peticionario_id, "Elige quién cambia la descripción."
+    )
+    if descripcion == necesidad.descripcion:
+        raise DatosNoValidos("descripcion", "La descripción no ha cambiado.")
+    necesidad.descripcion = descripcion
+    apuntar_cambio(necesidad, peticionario, "descripcion")
+    sesion.commit()
+    return necesidad
 
 
 def actualizar(
@@ -246,8 +334,10 @@ def cancelar(
     necesidad = sesion.get(Necesidad, necesidad_id, with_for_update=True)
     if necesidad is None:
         return None
-    if necesidad.estado in ("entregado", "cancelada"):
-        raise TransicionNoPermitida("No se puede cancelar una necesidad entregada o ya cancelada.")
+    if necesidad.estado in CERRADOS:
+        raise TransicionNoPermitida(
+            "No se puede cancelar una necesidad entregada, cancelada o repartida."
+        )
     motivo = _texto(motivo, "motivo", "Indica el motivo de la cancelación.")
     peticionario = peticionario_activo(sesion, peticionario_id, "Elige quién cancela la necesidad.")
     necesidad.historial.append(
@@ -295,7 +385,8 @@ def confirmar_pedido_en_sap(
 
 
 def listar(sesion: Session) -> list[tuple[Necesidad, datetime | None]]:
-    """CU-010: necesidades y fecha del último estado, sin cargar sus historiales."""
+    """CU-010: necesidades y fecha del último estado, sin cargar sus historiales (solo el de las
+    partes de una repartida, para saber cuándo se cerró la última; ADR 0017)."""
     estado_desde = (
         select(CambioEstado.cambiado_en)
         .where(CambioEstado.necesidad_id == Necesidad.id)
@@ -309,6 +400,10 @@ def listar(sesion: Session) -> list[tuple[Necesidad, datetime | None]]:
         .options(
             joinedload(Necesidad.peticionario),
             joinedload(Necesidad.oferta_adjudicada).joinedload(Oferta.proveedor),
+            # ADR 0017: el panel junta en la original las partes de un reparto cerrado.
+            # Con el historial de las partes: cuándo se cerró la última.
+            selectinload(Necesidad.partes).selectinload(Necesidad.historial),
+            selectinload(Necesidad.origen).selectinload(Necesidad.partes),
         )
         .order_by(Necesidad.codigo.desc())
     )

@@ -1,7 +1,7 @@
-// CU-005 — Información para SAP de una necesidad adjudicada, lista para copiar, y el .eml al
-// proveedor adjudicatario.
+// CU-005 — Información para SAP de una necesidad adjudicada, lista para copiar, las ofertas
+// recibidas en un ZIP (para adjuntarlas en SAP) y el .eml al proveedor adjudicatario.
 import { useEffect, useState } from 'react'
-import { obtenerInformacionSap, urlAdjudicacionEml } from '../api/adjudicacion.js'
+import { obtenerInformacionSap, urlAdjudicacionEml, urlOfertasZip } from '../api/adjudicacion.js'
 import { fechaCorta, simboloMoneda } from '../formatos.js'
 import { MENSAJE_SIN_COPIAR, useCopiar } from '../portapapeles.js'
 import TablaSap from './TablaSap.jsx'
@@ -53,6 +53,11 @@ export default function InformacionSap({ necesidad }) {
         <p className="mb-2 text-sm text-slate-600">Moneda de los precios: {sap.moneda} ({simboloMoneda(sap.moneda)}).</p>
         <TablaSap filas={sap.tabla_sap} />
       </div>
+      <p className="text-sm">
+        <a href={urlOfertasZip(necesidad.id)} download className="text-marca-acento hover:underline">
+          Descargar todas las ofertas (.zip)
+        </a>
+      </p>
       {necesidad.adjudicacion_eml && (
         <div>
           <p className="mb-2 text-sm">Abre el correo al proveedor con Outlook y envíalo.</p>

@@ -6,6 +6,7 @@ from decimal import Decimal
 from email import message_from_bytes
 from email.message import EmailMessage
 from email.policy import default
+from types import SimpleNamespace
 
 import pytest
 
@@ -262,11 +263,11 @@ def test_con_ia_tambien_avisa_si_no_es_la_mas_barata(cliente, datos, monkeypatch
     una oferta más cara lo pone el código."""
     recibido = []
 
-    def redactar(_config, contexto):
+    def redactar(_config, contexto, ingles=False):
         recibido.append(contexto)
         return {
             "descripcion": "Rodamientos para la línea 3.",
-            "resumen": "4 rodamientos",
+            "introduccion": "Suministro de rodamientos y su montaje.",
             "avisos": [],
         }
 
@@ -277,7 +278,12 @@ def test_con_ia_tambien_avisa_si_no_es_la_mas_barata(cliente, datos, monkeypatch
     assert "Precio: no es la oferta más barata; Acme ofrece 40,00 EUR" in recibido[0]
     assert "Entrega: es la que antes entrega." in recibido[0]
     assert borrador["descripcion_inversion"] == "Rodamientos para la línea 3."
-    assert "4 rodamientos" in borrador["correo"]["cuerpo"]
+    # La IA solo redacta la frase; la lista, una línea por concepto, la pone ReMate (para que
+    # las líneas de una oferta no salgan seguidas en un párrafo).
+    assert (
+        "Suministro de rodamientos y su montaje:\n- 2,5 × Rodamiento 6204-2RS inox\n"
+        "- 1 × Montaje\n\n" in borrador["correo"]["cuerpo"]
+    )
     assert len(borrador["avisos"]) == 1
     assert borrador["avisos"][0].startswith("No es la oferta más barata: Acme")
 
@@ -504,9 +510,9 @@ def test_la_ia_sabe_que_la_linea_del_motivo_ya_esta(app, cliente, datos, monkeyp
     _con_motivo(app, datos, "urgencia", 2)
     recibido = []
 
-    def redactar(_config, contexto):
+    def redactar(_config, contexto, ingles=False):
         recibido.append(contexto)
-        return {"descripcion": "Rodamientos.", "resumen": "4 rodamientos", "avisos": []}
+        return {"descripcion": "Rodamientos.", "introduccion": "Rodamientos:", "avisos": []}
 
     monkeypatch.setattr(servicio_adjudicacion.ia, "redactar_adjudicacion", redactar)
     cliente.post(url(datos, "/adjudicacion/borrador"), json={"oferta_id": datos["oferta"]})
@@ -514,3 +520,127 @@ def test_la_ia_sabe_que_la_linea_del_motivo_ya_esta(app, cliente, datos, monkeyp
         "ya pone en la descripción para SAP: «Solo 2 proveedores consultados por urgencia.»"
         in (recibido[0])
     )
+
+
+def test_correo_de_adjudicacion_en_ingles(cliente, datos, monkeypatch):
+    """Pestaña «Inglés» del correo: la IA redacta el resumen en inglés;
+    la descripción para SAP sigue en español. Sin la IA, todo en español."""
+    recibido = []
+
+    def redactar(_config, contexto, ingles=False):
+        recibido.append(ingles)
+        return {
+            "descripcion": "Rodamientos para la línea 3.",
+            "introduccion": "Supply of bearings as per the following items:",
+            "avisos": [],
+        }
+
+    monkeypatch.setattr(servicio_adjudicacion.ia, "redactar_adjudicacion", redactar)
+    cuerpo = {"oferta_id": datos["oferta"]}
+    borrador = cliente.post(url(datos, "/adjudicacion/borrador?idioma=en"), json=cuerpo).json
+    assert recibido == [True]
+    assert borrador["descripcion_inversion"] == "Rodamientos para la línea 3."
+    correo = borrador["correo"]
+    assert correo["idioma"] == "en"
+    assert correo["cuerpo"].startswith(
+        "Good morning,\n\nWe are pleased to inform you that your quotation"
+    )
+    assert (
+        "Supply of bearings as per the following items:\n- 2,5 × Rodamiento 6204-2RS inox\n"
+        in correo["cuerpo"]
+    )
+    assert "Delivery date as per your quotation: 15 November 2026." in correo["cuerpo"]
+    assert correo["cuerpo"].endswith("Best regards,\nAna Prueba\nIndustrias Ficticias\n")
+
+    def falla(*_a, **_k):
+        raise servicio_adjudicacion.ia.ErrorIA("La IA no ha respondido.")
+
+    monkeypatch.setattr(servicio_adjudicacion.ia, "redactar_adjudicacion", falla)
+    sin_ia = cliente.post(url(datos, "/adjudicacion/borrador?idioma=en"), json=cuerpo).json
+    assert sin_ia["correo"]["idioma"] == "es"
+    assert sin_ia["correo"]["cuerpo"].startswith("Buenos días:")
+    lista = f"{servicio_adjudicacion.INTRODUCCION_FIJA}\n- 2,5 × Rodamiento 6204-2RS inox\n"
+    assert lista in sin_ia["correo"]["cuerpo"]
+
+
+def test_a_la_ia_se_le_pide_el_resumen_en_ingles(monkeypatch):
+    enviado = []
+    monkeypatch.setattr(
+        servicio_adjudicacion.ia,
+        "_pedir_json",
+        lambda _config, _tarea, contenido: (
+            enviado.append(contenido) or {"descripcion": "D", "introduccion": "R"}
+        ),
+    )
+    servicio_adjudicacion.ia.redactar_adjudicacion(None, "Contexto", ingles=True)
+    servicio_adjudicacion.ia.redactar_adjudicacion(None, "Contexto")
+    assert enviado == ["Idioma de la introducción: inglés\n\nContexto", "Contexto"]
+
+
+@pytest.mark.parametrize(
+    ("introduccion", "esperada"),
+    [
+        (
+            "Suministro de utillajes según las siguientes líneas:",
+            "Suministro de utillajes según las siguientes líneas:",
+        ),
+        ("Suministro de utillajes.", "Suministro de utillajes:"),
+        ("Suministro de utillajes", "Suministro de utillajes:"),
+        # Si la IA hace la lista ella misma o se alarga, se pone la frase fija.
+        ("Suministro de:\n- 1 × Útil", servicio_adjudicacion.INTRODUCCION_FIJA),
+        (
+            "Suministro de: 1× INSERTO NN0.0026-13; 1× PINZA IZQUIERDA NN1.0007-01",
+            servicio_adjudicacion.INTRODUCCION_FIJA,
+        ),
+        ("x" * 201, servicio_adjudicacion.INTRODUCCION_FIJA),
+        ("", servicio_adjudicacion.INTRODUCCION_FIJA),
+        # Puntuación al final, sin letras, otros saltos de línea y
+        # la lista con «x» en vez del signo de multiplicar.
+        ("Suministro de utillajes:.", "Suministro de utillajes:"),
+        ("Suministro de utillajes…", "Suministro de utillajes:"),
+        ("Suministro de utillajes ：", "Suministro de utillajes:"),
+        ("Suministro de utillajes!", "Suministro de utillajes:"),
+        ("...", servicio_adjudicacion.INTRODUCCION_FIJA),
+        ("Suministro de:\r- 1 Útil", servicio_adjudicacion.INTRODUCCION_FIJA),
+        ("Suministro de:\u2028- 1 Útil", servicio_adjudicacion.INTRODUCCION_FIJA),
+        ("Suministro de: 1 x INSERTO, 2 x PINZA", servicio_adjudicacion.INTRODUCCION_FIJA),
+    ],
+)
+def test_la_lista_de_lo_adjudicado_la_pone_remate(introduccion, esperada):
+    oferta = SimpleNamespace(
+        lineas=[
+            SimpleNamespace(cantidad=Decimal("1"), descripcion="INSERTO NN0.0026-13"),
+            SimpleNamespace(cantidad=Decimal("2"), descripcion="LARGUERO 15×18 NN1.0013-07"),
+        ]
+    )
+    texto = servicio_adjudicacion.lo_adjudicado(oferta, "Cargadores", introduccion)
+    assert texto == f"{esperada}\n- 1 × INSERTO NN0.0026-13\n- 2 × LARGUERO 15×18 NN1.0013-07"
+
+
+def test_una_descripcion_con_saltos_de_linea_queda_en_una_linea():
+    """Cada línea de la oferta, una sola línea en el correo."""
+    oferta = SimpleNamespace(
+        lineas=[
+            SimpleNamespace(cantidad=Decimal("1"), descripcion="INSERTO\nNN0.0026-13\r\n  inox")
+        ]
+    )
+    texto = servicio_adjudicacion.lo_adjudicado(oferta, "Cargadores", "Suministro de:")
+    assert texto == "Suministro de:\n- 1 × INSERTO NN0.0026-13 inox"
+
+
+@pytest.mark.parametrize(
+    "respuesta", [{"descripcion": "D"}, {"descripcion": "D", "introduccion": " "}]
+)
+def test_sin_frase_de_la_ia_se_queda_su_descripcion(monkeypatch, respuesta):
+    """Sin la frase no se pierde la descripción de la IA; la frase la
+    pone ReMate."""
+    monkeypatch.setattr(servicio_adjudicacion.ia, "_pedir_json", lambda *_: respuesta)
+    redactado = servicio_adjudicacion.ia.redactar_adjudicacion(None, "Contexto", ingles=True)
+    assert redactado["descripcion"] == "D"
+    assert redactado["introduccion"] == ""
+
+
+def test_sin_lineas_se_adjudica_el_titulo():
+    oferta = SimpleNamespace(lineas=[])
+    texto = servicio_adjudicacion.lo_adjudicado(oferta, "Cargadores", "", ingles=True)
+    assert texto == f"{servicio_adjudicacion.INTRODUCCION_FIJA_EN}\n- Cargadores"

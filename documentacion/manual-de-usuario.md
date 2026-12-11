@@ -84,16 +84,24 @@ Al abrir una necesidad, la pantalla baja sola hasta el paso que toca.
 
 Para pedir ofertas:
 
-1. **Marca los proveedores** a los que quieres pedir oferta. Irán en **copia oculta**: ninguno ve a los demás. Si falta alguno, pulsa «Otro proveedor…», escribe su nombre y su correo, y guárdalo en la lista. Hay que pedir oferta a **3 proveedores como mínimo**; si marcas 1 o 2, escribe el **motivo** (por ejemplo, «ser el fabricante del equipo»). Debajo verás cómo irá en el texto para SAP: «Proveedor único por …» o «Solo 2 proveedores consultados por …».
+1. **Marca los proveedores** a los que quieres pedir oferta. Irán en **copia oculta**: ninguno ve a los demás. Para encontrarlos, escribe parte del nombre en «Buscar proveedor» o pulsa una o varias **etiquetas** (por ejemplo, «Mecanizado»): salen los que llevan alguna. Los que ya has marcado siguen marcados aunque no se vean, y se listan debajo. Si falta alguno, pulsa «Otro proveedor…», escribe su nombre y su correo, y guárdalo en la lista. Hay que pedir oferta a **3 proveedores como mínimo**; si marcas 1 o 2, escribe el **motivo** (por ejemplo, «ser el fabricante del equipo»). Debajo verás cómo irá en el texto para SAP: «Proveedor único por …» o «Solo 2 proveedores consultados por …».
 2. **Adjuntos del correo:** marca los archivos de la necesidad que quieres enviar (normalmente, los planos). Si te falta alguno, añádelo aquí.
 3. **Quién hace la solicitud:** tu nombre.
 4. Pulsa **Preparar correo**. La IA redacta la parte central del correo a partir de la descripción. Si ve que falta algo (por ejemplo, la cantidad), pone `[INDICAR …]` en el texto y te avisa arriba.
 5. **Revisa y corrige el texto** si hace falta.
 6. Pulsa **Generar solicitud**. Se descarga el `.eml`: ábrelo con Outlook, comprueba que está todo y envíalo.
 
+**Correo en inglés:** encima del cuerpo hay dos pestañas, **Español** e **Inglés**. Al pulsar «Inglés», ReMate prepara el mismo correo en inglés (la IA lo redacta en inglés; no traduce lo que hayas escrito). Cada pestaña es su propio borrador: lo que cambies en una no pasa a la otra. Se descarga el de la pestaña que tengas abierta. Si la IA no responde, el correo sale en español y ReMate te lo dice. Las pestañas están en todos los correos a proveedores: este, el de pedir los datos que faltan, el de adjudicación, el de no selección y el del pedido SAP. En los de pedir datos y de no selección, si el proveedor escribe en otro idioma, se abre ya en «Inglés». El asunto es el mismo en los dos idiomas.
+
 «Atrás» vuelve al paso 1, por si hay que corregir los datos de la necesidad.
 
 La necesidad pasa a **En cotización**. El correo se puede volver a descargar desde el paso 2 plegado.
+
+**Cambiar algo después de pedir ofertas** (hasta adjudicar):
+
+- En el paso 1, **Cambiar la descripción** o **Añadir adjuntos**, diciendo quién lo hace. El título y el proyecto no se pueden cambiar, porque van en el asunto de todos los correos. ReMate no avisa a los proveedores: si tienen que saberlo, escríbeles tú.
+- En el paso 2, **Pedir oferta a más proveedores**: elige los nuevos (los que ya tienen la petición no salen), prepara el correo, revísalo y pulsa «Generar la petición». Se descarga un `.eml` solo para ellos; ábrelo con Outlook y envíalo. Sus ofertas se suben como las demás. Desde entonces, el paso 2 enseña todas las peticiones, cada una con sus proveedores en copia oculta, en vez de un solo botón «Descargar el .eml».
+- Cada cambio queda en el **historial** de la necesidad.
 
 ## 5. Paso 3: subir y revisar las ofertas
 
@@ -115,15 +123,17 @@ Si el proveedor manda **una oferta nueva** (una revisión con otro precio, por e
 
 ### Revisar los datos
 
-Cada oferta muestra el importe sin IVA (en ReMate todos los importes son sin IVA), la entrega y los archivos. Arriba de cada una dice **Sin analizar**, **Sin revisar** (la ha leído la IA) o **Revisada**.
+Cada oferta muestra el importe sin IVA (en ReMate todos los importes son sin IVA), la entrega y los archivos. **Pulsa el nombre de un archivo para verlo sin descargarlo:** un PDF se abre en otra pestaña del navegador; lo demás se ve debajo de la oferta, en una vista previa (el correo del proveedor con su remitente, fecha, asunto, texto y adjuntos; el Word en texto; el Excel en tablas por hoja; las imágenes tal cual). La vista previa no tiene el formato original: para verlo como lo envió el proveedor, pulsa **Descargar**. Los planos y los formatos antiguos (`.xls`, `.doc`) no se pueden ver: se descargan. Arriba de cada una dice **Sin analizar**, **Sin revisar** (la ha leído la IA) o **Revisada**.
 
-1. Pulsa **Revisar** para abrir sus datos: número de oferta, importes, plazo y fecha de entrega, condiciones de pago, **otras condiciones** (embalaje, Incoterm, transporte, qué incluye el precio, validez, revisión por materia prima, utillaje, tratamientos y condiciones de pedido: cada una con su estado, como «No especificado», «Incluido» o «No incluido», y lo que dice la oferta), información adicional (por ejemplo, la garantía) y las **líneas** (descripción, cantidad, precio unitario sin IVA, entrega y, debajo, el plazo que dio el proveedor para esa línea, si lo dio).
+1. Pulsa **Revisar** para abrir sus datos: número de oferta, importes, plazo y fecha de entrega, condiciones de pago, **otras condiciones** (embalaje, Incoterm, transporte, qué incluye el precio, validez, revisión por materia prima, utillaje, tratamientos y condiciones de pedido: cada una con su estado, como «No especificado», «Incluido» o «No incluido», y lo que dice la oferta; debajo, otras que haya encontrado la IA, como la garantía o los certificados, que puedes corregir, quitar o añadir con **Añadir otra condición**), información adicional y las **líneas** (descripción, cantidad, precio unitario sin IVA, entrega y, debajo, el plazo que dio el proveedor para esa línea, si lo dio).
 2. **Comprueba todo con el PDF o el correo del proveedor y corrige lo que haga falta.** La IA ayuda, pero puede equivocarse. Si el proveedor solo dice un mes («entrega en diciembre»), ReMate pone de fecha el **último viernes de ese mes**; si sabes otra, cámbiala.
 3. Pulsa **Guardar y dar por revisada**. Si aún no lo has comprobado todo, usa «Guardar sin revisar». Si algún dato no vale, la pantalla sube hasta el error para que lo corrijas. Al guardar, se cierra la revisión y la pantalla se queda en esa oferta. Si cierras la revisión con cambios sin guardar, la aplicación te pregunta antes de descartarlos.
 
-**Pedir los datos que faltan:** si a una oferta le falta algo (el importe, la entrega, las condiciones de pago, las partidas o alguna de las otras condiciones), sale **Pedir datos que faltan**. ReMate prepara el correo al proveedor con la lista; revísalo, pulsa **Descargar el .eml**, ábrelo con Outlook y envíalo. Ese correo no se guarda en ReMate. Cuando conteste, sube su correo con **Añadir oferta**: como ese proveedor ya tiene oferta, ReMate te pregunta qué hacer; pulsa **Añadir datos del proveedor**. La IA lee su respuesta y actualiza la oferta: completa lo que faltaba y, si la respuesta dice algo distinto (por ejemplo, otro precio en una partida u otra fecha de entrega), lo cambia y te avisa de cada cambio. Si trae una partida que no estaba, la añade y te pide comprobar que no es una de las de antes con otro nombre. Lo que la respuesta no dice se queda como estaba. Después, revisa la oferta.
+**Las condiciones nuevas** (las que no son ninguna de las nueve de la tabla, como la garantía): cada una tiene un nombre, un estado y lo que dice la oferta. Para cambiarle el nombre, escríbelo encima; para quitarla, pulsa **Quitar**. Al guardar, cada una tiene que decir algo (un estado distinto de «No especificado» o, con «Especificado», el texto) y su nombre tiene que llevar letras o números, no repetirse ni ser el de una de las nueve (esa se rellena en su fila). Si algo no vale, la pantalla te lo dice y marca el campo. Como mucho, 20 por oferta. Si en dos ofertas la misma condición sale con nombres distintos («Garantía» y «Garantía del equipo»), en la comparativa salen dos filas: pon a las dos el mismo nombre. Al leer una oferta, la IA usa los nombres que ya han salido en las demás, salvo en **Analizar y comparar**, que las lee todas a la vez; con **Reanalizar con IA** sí los ve.
 
-**Avisos:** debajo de cada oferta, en naranja, salen los datos que faltan o no cuadran. Por ejemplo, «Falta: fecha de entrega», o que la suma de las líneas no coincide con el total. También salen los avisos de la IA, que empiezan por «La IA avisa:» (por ejemplo, si la oferta solo da importes con IVA: entonces escribe tú el importe sin IVA).
+**Pedir los datos que faltan:** si a una oferta le falta algo (el importe, la entrega, las condiciones de pago, las partidas o alguna de las otras condiciones que sí dice otra oferta), sale **Pedir datos que faltan**. ReMate prepara el correo al proveedor con la lista; revísalo, pulsa **Descargar el .eml**, ábrelo con Outlook y envíalo. Ese correo no se guarda en ReMate. Cuando conteste, sube su correo con **Añadir oferta**: como ese proveedor ya tiene oferta, ReMate te pregunta qué hacer; pulsa **Añadir datos del proveedor**. La IA lee su respuesta y actualiza la oferta: completa lo que faltaba y, si la respuesta dice algo distinto (por ejemplo, otro precio en una partida u otra fecha de entrega), lo cambia y te avisa de cada cambio. Si trae una partida que no estaba, la añade y te pide comprobar que no es una de las de antes con otro nombre. Lo que la respuesta no dice se queda como estaba. Después, revisa la oferta.
+
+**Avisos:** debajo de cada oferta, en naranja, salen los datos que faltan o no cuadran. Por ejemplo, «Falta: fecha de entrega», o que la suma de las líneas no coincide con el total. También salen los avisos de la IA, que empiezan por «La IA avisa:» (por ejemplo, si la oferta solo da importes con IVA: entonces escribe tú el importe sin IVA). La IA solo avisa de lo dudoso, ilegible o contradictorio, de lo que has pedido y la oferta no incluye, de las otras opciones o tramos de precio y de lo que ha tenido que calcular o interpretar; no de lo que la oferta dice claro. Si la IA ha leído líneas sin descripción, cantidad o precio, no se guardan y el aviso dice cuáles: añádelas a mano si hacen falta.
 
 **El plazo de entrega:** si el proveedor da una fecha concreta, se usa esa. Si da un plazo («3 semanas»), se muestra el plazo y, debajo, la fecha aproximada contando desde su correo, solo para comparar. Al adjudicar y al meter el pedido, ese plazo se cuenta desde ese día. Si el plazo es un rango («3-4 semanas»), se toma el número más alto. Si cada línea trae su propio plazo («18 - 20 días», «5 Sem.»), cada línea queda con su fecha y, si la oferta no da una fecha para toda ella, la de la oferta es la de la línea que más tarda: el pedido no está completo hasta que llega todo. Al adjudicar, el plazo de cada línea se cuenta desde ese día, y así sale en la tabla para SAP. Si cambias a mano la fecha de una línea, se queda la tuya. Si el proveedor da una semana del calendario («KW 50»), se toma el viernes de esa semana. Si la oferta trae un descuento como línea aparte, ReMate te avisa con su importe: las líneas no pueden ser negativas (tampoco en SAP), así que hay que repartirlo en los precios o pedir al proveedor los precios con el descuento aplicado.
 
@@ -144,7 +154,7 @@ Si llega una oferta cuando la necesidad ya está «En evaluación», súbela igu
 
 ### La comparativa
 
-Cada proveedor va en una **columna** y los datos en **filas**: importe sin IVA (con el símbolo de su moneda), entrega, los **retrasos del proveedor** en pedidos anteriores, condiciones de pago y otros. Lo que cuenta de los retrasos es el **retraso medio** por pedido, junto con cuántos pedidos se retrasaron (por ejemplo, «2 de 4 pedidos con retraso (50 %)»). El enlace abre su histórico en otra pestaña.
+Cada proveedor va en una **columna** y los datos en **filas**: importe sin IVA (con el símbolo de su moneda), entrega, los **retrasos del proveedor** en pedidos anteriores, condiciones de pago y las otras condiciones (solo las que dice alguna oferta: si ninguna dice nada del embalaje, no sale esa fila). Lo que cuenta de los retrasos es el **retraso medio** por pedido, junto con cuántos pedidos se retrasaron (por ejemplo, «2 de 4 pedidos con retraso (50 %)»). El enlace abre su histórico en otra pestaña.
 
 Salen también las ofertas que aún no has revisado, marcadas **Sin revisar**: son los datos que ha leído la IA. **Para elegir una oferta tienes que haber revisado todas** (botón **Revisar** de cada oferta): mientras falte alguna, la pantalla te dice cuáles y no aparece «Elegir».
 
@@ -158,20 +168,46 @@ Salen también las ofertas que aún no has revisado, marcadas **Sin revisar**: s
 2. La aplicación prepara, con ayuda de la IA:
    - **Avisos para revisar** (no impiden adjudicar). Si la oferta que eliges **no es la más barata** o **no es la que antes entrega**, la aplicación te lo dice con el proveedor que la mejora y la diferencia (por ejemplo, «No es la oferta más barata: Acme ofrece 40,00 EUR sin IVA (11,25 EUR menos). Explica en la descripción por qué se elige.»). Solo se compara con las ofertas revisadas, y el precio solo si están en la misma moneda. Explica el motivo en la descripción de la inversión.
    - **Texto para SAP:** las líneas fijas (`SOLICITADO POR:`, `IR: NO` y, si pediste oferta a menos de 3 proveedores, la del motivo) y, debajo, la **descripción de la inversión**, que puedes editar. Pulsa **Copiar el texto** para copiarlo entero y pegarlo en SAP.
-   - **Tabla para SAP:** una fila por línea de la oferta, con las columnas y los formatos que pide SAP (Short Text, Quantity requested, Valuation Price, Delivery Date y Requisitioner). Pulsa **Copiar las filas** para pegarla.
-   - **Correo al proveedor** comunicándole la adjudicación: revísalo y edítalo si hace falta.
+   - **Tabla para SAP:** una fila por línea de la oferta, con las columnas y los formatos que pide SAP (Short Text, Quantity requested, Valuation Price, Delivery Date y Requisitioner). Pulsa **Copiar las filas** para pegarla entera, o **Copiar** debajo del título de una columna para copiar solo esa columna (un valor por línea) y pegarla en SAP.
+   - **Correo al proveedor** comunicándole la adjudicación: una frase y, debajo, lo que se le adjudica, una línea por cada línea de la oferta con su cantidad. Revísalo y edítalo si hace falta.
 3. **Quién adjudica:** tu nombre.
 4. Pulsa **Confirmar la adjudicación**. Se descarga el `.eml` al proveedor: ábrelo con Outlook y envíalo.
 
 Si una oferta tiene algo que lo impide (por ejemplo, no tiene líneas), sale en rojo y no deja confirmar. Si corriges la oferta mientras preparas la adjudicación, pulsa «Volver a preparar».
 
+### Repartir entre varios proveedores
+
+Si quieres comprar cada parte a un proveedor distinto (por ejemplo, el útil X a uno y el útil Y a otro), con todas las ofertas revisadas pulsa **Repartir entre proveedores**, debajo de la comparativa:
+
+1. Al abrirse, la IA agrupa por pieza las líneas de las ofertas (tarda unos segundos), aunque cada proveedor las describa a su manera, y sale una tabla: cada fila es una pieza y cada columna, un proveedor. En cada celda ves las líneas de ese proveedor para esa pieza, con su cantidad, su precio unitario y su fecha de entrega (si la oferta no da una para esa línea, la de la oferta). En verde, el mejor precio unitario y la mejor entrega de cada pieza; en rojo, el peor (el precio, solo si las ofertas están en la misma moneda).
+2. **Comprueba la agrupación:** la IA puede equivocarse. Si una línea no está en su pieza, pulsa **Corregir la agrupación**, elige en la lista de esa línea su pieza (o **Pieza aparte**, para separarla) y pulsa **Mover**. Las líneas que la IA no agrupa (o todas, si la IA no responde) salen al final como «Sin agrupar»; puedes ponerlas tú en su pieza o pulsar **Volver a intentarlo**. Lo que corriges se guarda y la IA no lo vuelve a tocar.
+3. Marca, en la tabla, las líneas que adjudicas a cada proveedor. Cada línea va entera a un proveedor, y hacen falta al menos dos. Si marcas la misma pieza en dos proveedores, su fila se resalta y ReMate te lo recuerda al confirmar, por si fuera un error.
+4. Pulsa **Repartir entre N proveedores**.
+
+ReMate crea una necesidad por proveedor, con el código de esta y una letra (`2026112701-A`, `2026112701-B`…), en «En evaluación» y con su oferta solo con esas líneas. Esta necesidad pasa a **Repartida**, con enlaces a sus partes. Después, entra en cada parte y pulsa **Elegir** y **Confirmar la adjudicación** como siempre: el texto para SAP, la tabla y el correo salen solo con sus líneas, y cada parte sigue sola los pasos 5 a 7 (su pedido, su entrega, sus recordatorios). El importe de cada parte es la suma de sus líneas: si la oferta tenía portes o un descuento general, ReMate te avisa para que lo corrijas en la parte («Revisar»). En una parte no se suben más ofertas; los adjuntos y los archivos de las ofertas siguen en la necesidad original.
+
+La letra de cada parte es solo para uso interno: los correos a los proveedores (adjudicación, pedido) llevan el código de la necesidad original, sin la letra, y no dicen que se ha repartido.
+
+En la necesidad repartida, el apartado **Cómo se repartió** dice, de cada parte, el proveedor, lo que se le adjudicó, el importe, el número de pedido SAP, la entrega y el estado, y el total. Cuando todas las partes están cerradas, la necesidad original pasa a **Entregado y repartido** (o **Cancelada y repartida**, si se cancelaron todas) y es la única que sale en el panel: las partes siguen dentro, en «Cómo se repartió», y se encuentran buscando su código.
+
+En la necesidad repartida, el correo de no selección solo sale para los proveedores que no reciben ninguna línea, y sin motivos: escríbelos tú si quieres. Una necesidad repartida no se cancela; si una parte ya no hace falta, cancela esa parte.
+
+### Explicar a los demás proveedores por qué no se les eligió
+
+Después de adjudicar, en **3. Ofertas**, cada oferta que no elegiste tiene el botón **Correo de no selección**. ReMate prepara un correo a ese proveedor que le da las gracias y le explica por qué no se ha elegido su oferta. Solo habla de lo que fue peor que la elegida:
+
+- **Precio:** cuánto más cara era, en porcentaje (por ejemplo, «un 12 % más cara que la seleccionada»). Nunca dice cuánto costaba la elegida.
+- **Entrega:** cuántos días más tarde entregaba (por ejemplo, «15 días más tarde»).
+
+Si su oferta era más barata pero entregaba más tarde, solo habla de la entrega. Si no era peor en ninguna de las dos cosas, el correo va sin motivo y ReMate te avisa por si quieres escribirlo tú. Revisa el correo, pulsa **Descargar el .eml**, ábrelo con Outlook y envíalo. Ese correo no se guarda en ReMate. Con la necesidad cancelada, el botón no sale.
+
 ## 7. Paso 5: meter el pedido en SAP
 
 ![Información para SAP y paso 5](manual/06-informacion-sap.png)
 
-El paso 4 queda abierto con el **texto y la tabla para SAP**, para copiarlos mientras metes el pedido en SAP. El `.eml` de adjudicación se puede volver a descargar desde aquí.
+El paso 4 queda abierto con el **texto y la tabla para SAP**, para copiarlos mientras metes el pedido en SAP. El `.eml` de adjudicación se puede volver a descargar desde aquí. Con **Descargar todas las ofertas (.zip)** bajas de una vez los archivos de todas las ofertas recibidas (correos y adjuntos, en una carpeta por proveedor), para adjuntarlos en SAP. Si alguno se borró por antigüedad, el ZIP lleva el archivo «ARCHIVOS QUE FALTAN.txt» con los que no van: búscalos en Outlook.
 
-1. Mete el pedido en SAP con ese texto y esa tabla (fuera de ReMate).
+1. Mete el pedido en SAP con ese texto, esa tabla y las ofertas (fuera de ReMate).
 2. Comprueba la **fecha de entrega prevista** que propone la aplicación: la de la oferta o, si el proveedor dio un plazo, ese plazo contado desde hoy. Si al meter el pedido ha cambiado, corrígela: aquí no cuenta como retraso.
 3. **Quién lo confirma:** tu nombre.
 4. Pulsa **Confirmar que el pedido está en SAP**.
@@ -221,7 +257,8 @@ Se gestionan en **Proveedores y peticionarios**, en la barra de arriba. Ahí est
 ![Proveedores y peticionarios](manual/09-listas.png)
 
 - **Añadir:** escribe el nombre y el correo y pulsa «Añadir». No puede haber dos con el mismo correo.
-- **Editar:** cambia el nombre o el correo.
+- **Editar:** cambia el nombre o el correo y, en los proveedores, sus **etiquetas** (mecanizado, soldadura…): escribe una y pulsa Intro o «Añadir»; te sugiere las que ya existen. Sirven para filtrar al pedir ofertas.
+- **Etiquetas de proveedores** (abajo): cuántos proveedores lleva cada una; desde aquí se **renombra**, se le cambia el **color** o se **borra** una etiqueta para todos. Cada etiqueta nueva recibe un color que no tiene ninguna otra, mientras quede alguno libre.
 - **Desactivar:** deja de salir en las listas para necesidades nuevas, pero sigue en las antiguas. Para verlo, marca «Ver inactivos»; desde ahí se puede **reactivar**.
 - **Eliminar definitivamente:** solo para registros ya desactivados, con un motivo (por ejemplo, «Dado de alta por error»). Deja de salir también en «Ver inactivos», pero sigue en las necesidades antiguas. No se puede deshacer. Si es un peticionario que lleva necesidades sin terminar, la aplicación te las enseña y te pide elegir quién las lleva a partir de ahora; queda anotado en el historial de cada una.
 - **Retrasos** (proveedores): abre el histórico del proveedor: el retraso medio por pedido, cuántos pedidos tuvieron retraso (y qué proporción), cuántos se le han adjudicado y cada retraso, con su necesidad y su motivo. Debajo, los comentarios de las entregas de sus pedidos.

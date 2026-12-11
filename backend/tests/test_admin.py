@@ -53,6 +53,7 @@ def test_sin_sesion_no_se_puede_hacer_nada(cliente):
         ("post", "/api/admin/necesidades/1/deshacer", None),
         ("patch", "/api/admin/necesidades/1", {}),
         ("post", "/api/admin/tareas/caducidad", {"prueba": True}),
+        ("delete", "/api/admin/registros/1", None),
     ):
         respuesta = getattr(cliente, metodo)(ruta, json=cuerpo)
         assert respuesta.status_code == 401, (ruta, respuesta.json)
@@ -239,6 +240,24 @@ def test_estado_y_registros(app, admin):
     errores = admin.get("/api/admin/registros", query_string={"nivel": "ERROR"}).json
     assert [r["mensaje"] for r in errores][:1] == ["Algo ha fallado"]
     assert all(r["nivel"] in ("ERROR", "CRITICAL") for r in errores)
+
+
+def test_borrar_un_mensaje_del_registro(app, admin):
+    with app.extensions["remate.sesiones"]() as sesion:
+        mensaje = Log(
+            creado_en=datetime.now(UTC), nivel="WARNING", origen="prueba", mensaje="Sobra"
+        )
+        sesion.add(mensaje)
+        sesion.commit()
+        registro_id = mensaje.id
+    respuesta = admin.delete(f"/api/admin/registros/{registro_id}")
+    assert respuesta.status_code == 204, respuesta.json
+    with app.extensions["remate.sesiones"]() as sesion:
+        assert sesion.get(Log, registro_id) is None
+    # Ya no existe: 404, también si se repite el clic.
+    repetido = admin.delete(f"/api/admin/registros/{registro_id}")
+    assert repetido.status_code == 404
+    assert repetido.json["error"] == "no_encontrado"
 
 
 def test_comando_que_genera_el_hash(app):

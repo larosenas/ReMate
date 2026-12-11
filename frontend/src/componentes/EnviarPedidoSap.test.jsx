@@ -44,7 +44,7 @@ describe('EnviarPedidoSap', () => {
     expect(await screen.findByDisplayValue('OF-77')).toBeInTheDocument()
     expect(screen.getByRole('status')).toHaveTextContent('Todavía no se ha podido avisar a los avisados del pedido SAP')
     rerender(<EnviarPedidoSap necesidad={{ ...NECESIDAD, aviso_pedido_sap_en: '2026-11-17T09:30:00Z' }} onEnviado={vi.fn()} />)
-    expect(screen.getByText(/Se ha avisado a los avisados del pedido SAP \(último aviso: 17\.11\.2026/)).toBeInTheDocument()
+    expect(screen.getByText(/Último aviso a los avisados del pedido SAP: 17\.11\.2026/)).toBeInTheDocument()
     expect(screen.queryByText(/Todavía no se ha podido avisar/)).not.toBeInTheDocument()
     // Justo al confirmar el paso 5, lo que diga la API (por ejemplo, una dirección rechazada).
     const rechazo = 'El servidor de correo ha rechazado alguna dirección de la lista «Avisados del pedido SAP».'
@@ -63,6 +63,8 @@ describe('EnviarPedidoSap', () => {
     render(<EnviarPedidoSap necesidad={NECESIDAD} onEnviado={enviado} />)
     expect(await screen.findByDisplayValue('OF-77')).toBeInTheDocument()
     expect(screen.getByText('Es el número de la oferta revisada.')).toBeInTheDocument()
+    // A quién va el correo.
+    expect(screen.getByText('El correo con el pedido irá a FICMEC (ofertas@ficmec.test).')).toBeInTheDocument()
 
     // Sin pedido no se prepara.
     fireEvent.click(screen.getByRole('button', { name: 'Preparar correo' }))
@@ -87,6 +89,30 @@ describe('EnviarPedidoSap', () => {
     expect(formulario.get('cuerpo_correo')).toBe('Texto retocado.')
     expect(formulario.get('peticionario_id')).toBe('1')
     expect(descargar).toHaveBeenCalledWith('/api/necesidades/7/pedido-sap.eml')
+  })
+
+  it('con la pestaña «Inglés» prepara la plantilla en inglés con los mismos números y la envía', async () => {
+    const enviado = vi.fn()
+    const ingles = { ...CORREO, idioma: 'en', cuerpo: 'Good morning,\n\nPlease find attached purchase order 4500012345.\n' }
+    simularApi([
+      ['POST', '/api/necesidades/7/pedido-sap/borrador?idioma=en', () => respuestaJson(ingles)],
+      ['POST', '/api/necesidades/7/pedido-sap', () => respuestaJson({ ...NECESIDAD, estado: 'pendiente_entrega' })],
+    ])
+    render(<EnviarPedidoSap necesidad={NECESIDAD} onEnviado={enviado} />)
+    expect(await screen.findByDisplayValue('OF-77')).toBeInTheDocument()
+    elegirPedido()
+    fireEvent.change(screen.getByLabelText('Número de pedido de SAP (opcional)'), { target: { value: '4500012345' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Preparar correo' }))
+    fireEvent.click(await screen.findByRole('tab', { name: 'Inglés' }))
+    expect(await screen.findByDisplayValue(/Please find attached/)).toBeInTheDocument()
+    expect(JSON.parse(llamada('POST', '/api/necesidades/7/pedido-sap/borrador?idioma=en')[1].body)).toEqual({
+      numero_oferta: 'OF-77',
+      numero_pedido: '4500012345',
+    })
+    await screen.findByRole('option', { name: 'Ana Prueba' })
+    fireEvent.click(screen.getByRole('button', { name: 'Generar el .eml' }))
+    await vi.waitFor(() => expect(enviado).toHaveBeenCalled())
+    expect(llamada('POST', '/api/necesidades/7/pedido-sap')[1].body.get('cuerpo_correo')).toBe(ingles.cuerpo)
   })
 
   it('si la API rechaza el pedido al generar el .eml, vuelve al primer paso con el error en el pedido', async () => {

@@ -15,11 +15,18 @@ from pathlib import Path, PurePath
 
 from sqlalchemy.orm import Session
 
+from app import fechas
 from app.integraciones import archivos, eml, pedido_pdf
 from app.modelos.necesidades import Adjunto, CambioEstado, Necesidad
 from app.servicios.listas import DatosNoValidos, peticionario_activo
-from app.servicios.necesidades import ArchivoSubido, asunto_correos, firma, necesidad_en
-from app.servicios.ofertas import destinatarios
+from app.servicios.necesidades import (
+    ArchivoSubido,
+    asunto_correos,
+    codigo_para_proveedores,
+    firma,
+    necesidad_en,
+)
+from app.servicios.ofertas import destinatarios, vigentes
 
 ESTADO = "pendiente_pedido_sap"
 # «OF-2026-0417», «HN-1182», «TZ 81»: unas letras y un número. O un número de 3 cifras o más.
@@ -56,6 +63,19 @@ def numero_del_pdf(sesion: Session, necesidad_id: int, pedido: ArchivoSubido) ->
     return {"numero_pedido": pedido_pdf.numero_de_pedido(pedido.datos)}
 
 
+def _archivos_de_la_oferta(sesion: Session, necesidad: Necesidad, oferta) -> list[Adjunto]:
+    """En una parte de un reparto, los archivos se quedan en la oferta de la original del mismo
+    proveedor (ADR 0017: no se copian); si no, los de la oferta."""
+    if oferta.archivos or necesidad.origen is None:
+        return oferta.archivos
+    return [
+        adjunto
+        for original in vigentes(sesion, necesidad.origen.id)
+        if original.proveedor_id == oferta.proveedor_id
+        for adjunto in original.archivos
+    ]
+
+
 def propuesta(sesion: Session, necesidad_id: int) -> dict | None:
     """Proveedor, correo y número de oferta propuesto, con su origen («oferta» o «archivo»)."""
     necesidad = _necesidad(sesion, necesidad_id)
@@ -64,9 +84,11 @@ def propuesta(sesion: Session, necesidad_id: int) -> dict | None:
     oferta = necesidad.oferta_adjudicada
     numero, origen = oferta.numero_oferta, "oferta" if oferta.numero_oferta else None
     if not numero:
-        for adjunto in oferta.archivos:
+        # Los archivos de la oferta llevan, si acaso, el código que conoce el proveedor.
+        codigo = codigo_para_proveedores(necesidad)
+        for adjunto in _archivos_de_la_oferta(sesion, necesidad, oferta):
             if adjunto.tipo == "adjunto_oferta":
-                numero = numero_en_nombre(adjunto.nombre_archivo, necesidad.codigo)
+                numero = numero_en_nombre(adjunto.nombre_archivo, codigo)
                 if numero:
                     origen = "archivo"
                     break
@@ -80,21 +102,43 @@ def propuesta(sesion: Session, necesidad_id: int) -> dict | None:
 
 
 def cuerpo(
-    necesidad: Necesidad, numero_oferta: str, numero_pedido: str | None, empresa: str = ""
+    necesidad: Necesidad,
+    numero_oferta: str,
+    numero_pedido: str | None,
+    ingles: bool = False,
+    empresa: str = "",
 ) -> str:
     # «Les adjuntamos el pedido XXXXXXXX correspondiente a su oferta…».
-    pedido = numero_pedido or "oficial de SAP"
     entrega = necesidad.fecha_entrega_prevista
+    if ingles:
+        # La misma plantilla en inglés, para la pestaña «Inglés» del correo.
+        pedido = f"purchase order {numero_pedido}" if numero_pedido else "our official SAP order"
+        linea_entrega = (
+            f"Expected delivery date: {fechas.en_ingles(entrega)}. If you cannot meet it, "
+            "please let us know as soon as possible.\n\n"
+            if entrega
+            else ""
+        )
+        return (
+            "Good morning,\n\n"
+            f"Please find attached {pedido} for your quotation {numero_oferta}, for "
+            f"“{codigo_para_proveedores(necesidad)} {necesidad.titulo}”.\n\n"
+            f"{linea_entrega}"
+            "Please state the order number on the delivery note and on the invoice.\n\n"
+            f"{firma(necesidad, empresa, 'Best regards,')}"
+        )
+    pedido = numero_pedido or "oficial de SAP"
     linea_entrega = (
         f"Fecha de entrega prevista: {entrega.strftime('%d/%m/%Y')}. Si no pueden cumplirla, "
         "avísennos lo antes posible.\n\n"
         if entrega
         else ""
     )
+    codigo = codigo_para_proveedores(necesidad)
     return (
         "Buenos días:\n\n"
         f"Les adjuntamos el pedido {pedido} correspondiente a su oferta "
-        f"{numero_oferta}, para la necesidad «{necesidad.codigo} {necesidad.titulo}».\n\n"
+        f"{numero_oferta}, para la necesidad «{codigo} {necesidad.titulo}».\n\n"
         f"{linea_entrega}"
         "Por favor, indiquen el número de pedido en el albarán y en la factura.\n\n"
         f"{firma(necesidad, empresa)}"
@@ -118,9 +162,11 @@ def borrador(
     necesidad_id: int,
     numero_oferta: str | None,
     numero_pedido: str | None,
+    idioma: str | None = None,
     empresa: str = "",
 ) -> dict | None:
-    """Correo propuesto con los números indicados (no guarda nada)."""
+    """Correo propuesto con los números indicados (no guarda nada). `idioma` («es» o «en»): el
+    de la pestaña del correo; sin él, español."""
     necesidad = _necesidad(sesion, necesidad_id)
     if necesidad is None:
         return None
@@ -128,7 +174,10 @@ def borrador(
     return {
         "para": ", ".join(destinatarios(necesidad.oferta_adjudicada)),
         "asunto": asunto_correos(necesidad),
-        "cuerpo": cuerpo(necesidad, numero_oferta, numero_pedido, empresa),
+        "cuerpo": cuerpo(
+            necesidad, numero_oferta, numero_pedido, ingles=idioma == "en", empresa=empresa
+        ),
+        "idioma": "en" if idioma == "en" else "es",
     }
 
 

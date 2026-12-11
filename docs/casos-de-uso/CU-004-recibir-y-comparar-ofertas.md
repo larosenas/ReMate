@@ -26,7 +26,7 @@
    Los pasos 1 a 4 se repiten con cada oferta que llega.
 5. Cuando tiene las ofertas, el ingeniero pide analizar y comparar.
 6. El sistema pasa la necesidad a «En evaluación» y envía a la IA, a la vez, todas las ofertas sin analizar, con el título y la descripción de la necesidad.
-7. La IA devuelve los datos de cada oferta en un formato estructurado: número de oferta, moneda, partidas (descripción, cantidad, precio unitario sin IVA y plazo), importe total sin IVA, plazo o fecha de entrega, condiciones de pago, otras condiciones, información adicional, idioma del proveedor y avisos.
+7. La IA devuelve los datos de cada oferta en un formato estructurado: número de oferta, moneda, partidas (descripción, cantidad, precio unitario sin IVA y plazo), importe total sin IVA, plazo o fecha de entrega, condiciones de pago, las nueve condiciones fijas, otras condiciones que detecte (garantía, certificados…), información adicional, idioma del proveedor y avisos.
 8. El sistema convierte los plazos en fechas, comprueba los datos y muestra la comparativa: proveedores en columnas y, en filas, precio sin IVA, entrega, retrasos del proveedor (CU-010), comentarios de entregas anteriores, condiciones de pago, otras condiciones e información adicional.
 9. El ingeniero revisa cada oferta: corrige lo que haga falta, con los avisos del sistema a la vista, y la marca como revisada.
 10. Con todas las ofertas revisadas, el sistema marca en verde el mejor valor y en rojo el peor de precio, entrega y retrasos, y permite elegir una (CU-005).
@@ -48,18 +48,19 @@
 - **9a. Las partidas no suman el total, o la fecha de entrega es anterior al correo o está a más de 3 años:** el sistema lo avisa mientras se revisa.
 - **9b. Faltan datos en la oferta:** el ingeniero pide los datos que faltan (ver más abajo).
 - **10a. Llega otra oferta estando en evaluación:** se añade y se analiza igual; las marcas de mejor y peor se quitan hasta revisarla.
+- **9c. El ingeniero quiere ver los archivos de la oferta:** cada archivo es un enlace. Un PDF o una imagen se abre en otra pestaña; lo demás (también HTML y SVG, que podrían ejecutar código en la dirección de la aplicación) se descarga. Lo que no es PDF se ve además en una vista previa debajo de la oferta, sin descargarlo: el correo con sus cabeceras y su cuerpo, el Word en texto, el Excel en tablas por hoja y las imágenes tal cual. Lo que no se puede leer (planos, `.xls`, `.doc`, un archivo dañado) se ofrece para descargar. Un archivo borrado por antigüedad ([ADR 0014](../adr/0014-caducidad-de-archivos-y-copias.md)) no se enlaza.
 - **10b. Sobra una oferta** (subida por error, por ejemplo): mientras no se haya elegido proveedor, el ingeniero la borra y deja de contar.
 
 ### Datos que faltan
 
-1. El sistema calcula qué falta en la oferta: importe, moneda (si la IA no la vio), entrega, condiciones de pago, partidas o condiciones sin especificar.
+1. El sistema calcula qué falta en la oferta: importe, moneda (si la IA no la vio), entrega, condiciones de pago, partidas y las condiciones que menciona alguna otra oferta de la necesidad y esta no.
 2. El ingeniero pide los datos que faltan. La IA redacta la lista con el nombre del proveedor, el título de la necesidad, el número de oferta y lo que falta; el sistema añade el saludo, la referencia y la firma.
 3. El ingeniero revisa el borrador y descarga el `.eml`, dirigido al proveedor y, si es otra persona de su empresa, al remitente de la oferta. El borrador no se guarda.
 4. Cuando el proveedor responde, el ingeniero sube su correo como respuesta a esa oferta (extensión 3a).
 5. La IA lee solo la respuesta, junto con la lista de lo que faltaba, y el sistema la combina con la oferta: rellena lo vacío y cambia lo que la respuesta dice distinto, con un aviso de cada cambio («antes → ahora»). Lo que la respuesta no menciona se queda como estaba.
 6. La oferta vuelve a «Sin revisar» para que el ingeniero compruebe el resultado.
 
-Si la IA falla al redactar, el correo lleva la lista tal cual. Si la IA falla al leer la respuesta, los archivos se guardan y se avisa. Si el proveedor no escribe en español, el correo va en inglés.
+Si la IA falla al redactar, el correo lleva la lista tal cual. Si la IA falla al leer la respuesta, los archivos se guardan y se avisa. Si el proveedor no escribe en español, el correo va en inglés; el ingeniero puede cambiar de idioma con las pestañas «Español» e «Inglés», como en CU-002. En una parte de un reparto ([ADR 0017](../adr/0017-repartir-una-necesidad-entre-proveedores.md)), el correo lleva la referencia de la necesidad original, sin la letra.
 
 ## Reglas de negocio
 
@@ -72,6 +73,8 @@ Si la IA falla al redactar, el correo lleva la lista tal cual. Si la IA falla al
 - La IA escribe en español el plazo, las condiciones, los avisos y las descripciones, sin traducir referencias ni nombres propios.
 - Con el título y la descripción de la necesidad, la IA elige la opción o el tramo de precio que corresponde a lo pedido y avisa de lo que la oferta no incluye.
 - No se tiene en cuenta el membrete ni el pie del documento, ni los datos de la empresa cliente, y el código del asunto no se toma como número de oferta.
+- La IA solo avisa de lo dudoso, ilegible o contradictorio, o de lo pedido que no se oferta; no de lo que la oferta dice claro ni de lo que la aplicación ya avisa (importe que falta, suma de las partidas, moneda). Los avisos no llevan los nombres internos de los campos. Las partidas que la IA lee sin descripción, cantidad o precio no se guardan, y el aviso dice cuáles.
+- Al leer una oferta, la IA recibe los nombres de las condiciones nuevas que ya han salido en las demás ofertas de la necesidad, para usar el mismo si es la misma ([ADR 0020](../adr/0020-condiciones-detectadas-por-la-ia.md)).
 
 ### Importes
 
@@ -94,8 +97,9 @@ Si la IA falla al redactar, el correo lleva la lista tal cual. Si la IA falla al
 ### Comparativa
 
 - El mejor y el peor valor solo se marcan con todas las ofertas vigentes revisadas. El precio solo se marca entre ofertas en la misma moneda. Los retrasos se comparan con el retraso medio sin redondear.
-- Las otras condiciones no se marcan, porque ningún valor es siempre mejor.
-- Otras condiciones: embalaje; Incoterm o condiciones de entrega; transporte; qué incluye el precio; validez de la oferta; revisión por precio de materia prima; utillaje; tratamientos térmicos o recubrimientos; y condiciones de pedido. Cada una con un estado (especificado, incluido, no incluido, no aplica o no especificado) y un texto.
+- Las condiciones no se marcan, porque ningún valor es siempre mejor. Solo tiene fila una condición que menciona alguna oferta: primero las fijas, en su orden, y después las nuevas por nombre.
+- Condiciones fijas: embalaje; Incoterm o condiciones de entrega; transporte; qué incluye el precio; validez de la oferta; revisión por precio de materia prima; utillaje; tratamientos térmicos o recubrimientos; y condiciones de pedido. Cada una con un estado (especificado, incluido, no incluido, no aplica o no especificado) y un texto.
+- Condiciones nuevas: las que detecta la IA o añade el ingeniero (garantía, certificados, plazo de pago…), con nombre, estado y texto. Solo se guardan si dicen algo, como mucho 20 por oferta y con nombres de hasta 100 caracteres. «Garantía» y «garantía» van a la misma fila, y una que se llama como una fija es esa fija. El ingeniero las corrige, añade, renombra y quita al revisar la oferta; lo que no se podría guardar (nombre sin letras ni números, repetido, «Especificado» sin texto, más de 20) se rechaza con su motivo.
 
 ### Límites
 
@@ -118,10 +122,12 @@ Si la IA falla al redactar, el correo lleva la lista tal cual. Si la IA falla al
 - Se puede borrar una oferta en «En cotización» y «En evaluación», pero no después.
 - La respuesta del proveedor completa la oferta, cambia lo que dice distinto con un aviso y no borra las partidas que no menciona.
 - El correo de datos que faltan solo se ofrece si falta algo y no se guarda.
+- Una condición que ninguna oferta menciona no tiene fila en la comparativa, y a un proveedor solo se le piden las condiciones que menciona otra oferta.
+- Un PDF de la oferta se abre en otra pestaña; un HTML se descarga.
 - Las pruebas automáticas no llaman a la IA real.
 
 ## Trazabilidad
 
-- **Diseño:** [modelo de datos](../diseno/modelo-de-datos.md) (Oferta, LineaOferta y Adjunto), [ADR 0010](../adr/0010-moneda-de-la-oferta-sin-conversiones.md) (moneda), [ADR 0011](../adr/0011-ia-solo-para-leer-ofertas-con-la-api-de-openai.md) (IA) y [ADR 0013](../adr/0013-correos-msg-con-lector-propio.md) (lector de `.msg`).
-- **Código:** `backend/app/servicios/ofertas.py`, `backend/app/servicios/comparativa.py`, `backend/app/servicios/condiciones.py`, `backend/app/servicios/peticion_datos.py`, `backend/app/integraciones/ia.py`, `backend/app/integraciones/correos_entrada.py`, `backend/app/integraciones/correos_msg.py`, `backend/app/integraciones/adjuntos_ia.py`, `frontend/src/componentes/SeccionOfertas.jsx`, `frontend/src/componentes/SubirOferta.jsx`, `frontend/src/componentes/EditorOferta.jsx` y `frontend/src/componentes/PedirDatos.jsx`.
-- **Pruebas:** `backend/tests/test_ofertas.py`, `backend/tests/test_condiciones.py`, `backend/tests/test_monedas.py`, `backend/tests/test_correos_msg.py`, `backend/tests/test_adjuntos_ia.py`, `backend/tests/test_ia.py`, `frontend/src/componentes/SeccionOfertas.test.jsx`, `frontend/src/componentes/PedirDatos.test.jsx`, `frontend/src/componentes/SelectorArchivo.test.jsx` y `frontend/src/componentes/Monedas.test.jsx`.
+- **Diseño:** [modelo de datos](../diseno/modelo-de-datos.md) (Oferta, LineaOferta y Adjunto), [ADR 0010](../adr/0010-moneda-de-la-oferta-sin-conversiones.md) (moneda), [ADR 0011](../adr/0011-ia-solo-para-leer-ofertas-con-la-api-de-openai.md) (IA) y [ADR 0013](../adr/0013-correos-msg-con-lector-propio.md) (lector de `.msg`) y [ADR 0020](../adr/0020-condiciones-detectadas-por-la-ia.md) (condiciones nuevas).
+- **Código:** `backend/app/servicios/ofertas.py`, `backend/app/servicios/comparativa.py`, `backend/app/servicios/condiciones.py`, `backend/app/servicios/peticion_datos.py`, `backend/app/integraciones/ia.py`, `backend/app/integraciones/correos_entrada.py`, `backend/app/integraciones/correos_msg.py`, `backend/app/integraciones/adjuntos_ia.py`, `frontend/src/componentes/SeccionOfertas.jsx`, `frontend/src/componentes/SubirOferta.jsx`, `backend/app/servicios/vista_previa.py`, `frontend/src/componentes/EditorOferta.jsx`, `frontend/src/componentes/PedirDatos.jsx`, `frontend/src/componentes/VistaPrevia.jsx` y `frontend/src/condiciones.js`.
+- **Pruebas:** `backend/tests/test_ofertas.py`, `backend/tests/test_condiciones.py`, `backend/tests/test_monedas.py`, `backend/tests/test_correos_msg.py`, `backend/tests/test_adjuntos_ia.py`, `backend/tests/test_ia.py`, `backend/tests/test_vista_previa.py`, `frontend/src/componentes/SeccionOfertas.test.jsx`, `frontend/src/componentes/VistaPrevia.test.jsx`, `frontend/src/componentes/PedirDatos.test.jsx`, `frontend/src/componentes/SelectorArchivo.test.jsx` y `frontend/src/componentes/Monedas.test.jsx`.

@@ -42,7 +42,9 @@
 
 - El número de oferta es obligatorio, porque vincula el pedido con la oferta. Se guarda en la oferta adjudicada.
 - El número de pedido se lee sin IA y sin dependencias externas: el sistema busca en el texto del PDF la frase «PURCHASE ORDER NO.» seguida de 6 a 12 cifras. Nunca sustituye un número escrito a mano, y el ingeniero lo debe comprobar.
-- En el nombre del archivo, el número de oferta es el fragmento más largo con letras y al menos 2 cifras, o un número de 3 cifras o más, sin contar el código de la necesidad.
+- En el nombre del archivo, el número de oferta es el fragmento más largo con letras y al menos 2 cifras, o un número de 3 cifras o más, sin contar el código de la necesidad. En una parte de un reparto, se busca en los archivos de la oferta del mismo proveedor en la necesidad original, porque no se copian a la parte.
+- El correo se puede preparar también en inglés, con las pestañas «Español» e «Inglés» (como en CU-002). La plantilla en inglés también es fija, sin IA, y la fecha va con el mes en letra («20 November 2026»).
+- En una parte de un reparto ([ADR 0017](../adr/0017-repartir-una-necesidad-entre-proveedores.md)), el asunto y el texto llevan el código de la necesidad original, sin la letra.
 
 ### Plantilla del correo
 

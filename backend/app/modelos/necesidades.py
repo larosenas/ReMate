@@ -34,7 +34,11 @@ ESTADOS = {
     "pendiente_entrega": "Pendiente entrega",
     "entregado": "Entregado",
     "cancelada": "Cancelada",
+    # ADR 0017: repartida entre varios proveedores; sigue en sus necesidades hijas.
+    "repartida": "Repartida",
 }
+# Estados en los que la necesidad ya no avanza.
+CERRADOS = ("entregado", "cancelada", "repartida")
 
 # `solicitud`, `adjudicacion` y `envio_pedido`: los .eml que genera la aplicación (CU-002, CU-005
 # y CU-007); `pedido_sap`: el pedido oficial de SAP que sube el ingeniero (CU-007).
@@ -63,8 +67,9 @@ class Necesidad(Base):
     __table_args__ = (CheckConstraint(_solo(ESTADOS, "estado"), name="estado_valido"),)
 
     id: Mapped[int] = mapped_column(primary_key=True)
-    # AAAAMMDDNN: la restricción única impide repetirlo aunque se creen dos a la vez.
-    codigo: Mapped[str] = mapped_column(String(10), unique=True)
+    # AAAAMMDDNN: la restricción única impide repetirlo aunque se creen dos a la vez. Una hija de
+    # una necesidad repartida lleva el de la original con una letra: AAAAMMDDNN-A (ADR 0017).
+    codigo: Mapped[str] = mapped_column(String(12), unique=True)
     titulo: Mapped[str] = mapped_column(String(200))
     proyecto: Mapped[str] = mapped_column(String(200))
     descripcion: Mapped[str] = mapped_column(Text)
@@ -95,6 +100,10 @@ class Necesidad(Base):
     # Último aviso a los avisados del pedido SAP (al entrar en el paso 5 y cada semana mientras
     # siga en él); vacío = sin enviar todavía (lo reintenta la tarea diaria).
     aviso_pedido_sap_en: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # ADR 0017: la necesidad repartida de la que sale esta (vacío si no es una parte).
+    necesidad_origen_id: Mapped[int | None] = mapped_column(
+        ForeignKey("necesidades.id", ondelete="SET NULL")
+    )
 
     peticionario: Mapped[Peticionario] = relationship()
     oferta_adjudicada: Mapped[Oferta | None] = relationship(
@@ -109,9 +118,18 @@ class Necesidad(Base):
     cambios_peticionario: Mapped[list[CambioPeticionario]] = relationship(
         back_populates="necesidad", order_by="CambioPeticionario.id"
     )
+    cambios_datos: Mapped[list[CambioDatos]] = relationship(
+        back_populates="necesidad", order_by="CambioDatos.id"
+    )
     solicitados: Mapped[list[ProveedorSolicitado]] = relationship(back_populates="necesidad")
     retrasos: Mapped[list[Retraso]] = relationship(
         back_populates="necesidad", order_by="Retraso.id"
+    )
+    origen: Mapped[Necesidad | None] = relationship(
+        remote_side=[id], back_populates="partes", foreign_keys=[necesidad_origen_id]
+    )
+    partes: Mapped[list[Necesidad]] = relationship(
+        back_populates="origen", order_by="Necesidad.codigo", foreign_keys=[necesidad_origen_id]
     )
 
     def ultimo_adjunto(self, tipo: str) -> Adjunto | None:
@@ -186,6 +204,30 @@ class CambioPeticionario(Base):
     peticionario_nuevo: Mapped[Peticionario] = relationship(foreign_keys=[peticionario_nuevo_id])
 
 
+CAMBIOS_DATOS = ("descripcion", "adjuntos", "proveedores")
+
+
+class CambioDatos(Base):
+    """Lo que se cambia después de pedir ofertas, sin volver atrás de estado: la descripción,
+    adjuntos nuevos o más proveedores. Va al historial."""
+
+    __tablename__ = "cambios_datos"
+    __table_args__ = (CheckConstraint(_solo(CAMBIOS_DATOS, "que"), name="que_valido"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    necesidad_id: Mapped[int] = mapped_column(ForeignKey("necesidades.id"))
+    peticionario_id: Mapped[int] = mapped_column(ForeignKey("peticionarios.id"))
+    que: Mapped[str] = mapped_column(String(20))
+    # Qué adjuntos o qué proveedores (nombres separados por comas); en la descripción, nada.
+    detalle: Mapped[str | None] = mapped_column(Text)
+    cambiado_en: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+
+    necesidad: Mapped[Necesidad] = relationship(back_populates="cambios_datos")
+    peticionario: Mapped[Peticionario] = relationship()
+
+
 class ProveedorSolicitado(Base):
     """CU-002 — Proveedores a los que se pidió oferta (van en CCO en el .eml)."""
 
@@ -227,5 +269,5 @@ class CodigoBorrado(Base):
 
     __tablename__ = "codigos_borrados"
 
-    codigo: Mapped[str] = mapped_column(String(10), primary_key=True)
+    codigo: Mapped[str] = mapped_column(String(12), primary_key=True)
     borrado_en: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

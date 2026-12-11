@@ -23,7 +23,7 @@ from app.integraciones import eml, ia
 from app.modelos.ofertas import Oferta
 from app.servicios import ofertas as servicio_ofertas
 from app.servicios.listas import DatosNoValidos
-from app.servicios.necesidades import asunto_correos, firma
+from app.servicios.necesidades import asunto_correos, codigo_para_proveedores, firma
 from app.servicios.ofertas import que_falta
 
 log = logging.getLogger(__name__)
@@ -44,8 +44,8 @@ def componer_cuerpo(oferta: Oferta, peticion: str, ingles: bool = False, empresa
             f"Thank you for your quotation{numero} for “{necesidad.titulo}”. To be able to "
             "evaluate it, we also need the following information:\n\n"
             f"{peticion.strip()}\n\n"
-            f"To help us follow up, please keep the reference {necesidad.codigo} in the subject "
-            "of your reply.\n\n"
+            "To help us follow up, please keep the reference "
+            f"{codigo_para_proveedores(necesidad)} in the subject of your reply.\n\n"
             f"{firma(necesidad, empresa, 'Best regards,')}"
         )
     return (
@@ -53,8 +53,8 @@ def componer_cuerpo(oferta: Oferta, peticion: str, ingles: bool = False, empresa
         f"Gracias por su oferta{numero} para «{necesidad.titulo}». Para poder valorarla, "
         "necesitamos que nos indiquen también lo siguiente:\n\n"
         f"{peticion.strip()}\n\n"
-        f"Para facilitar el seguimiento, mantengan por favor la referencia {necesidad.codigo} "
-        "en el asunto de su respuesta.\n\n"
+        "Para facilitar el seguimiento, mantengan por favor la referencia "
+        f"{codigo_para_proveedores(necesidad)} en el asunto de su respuesta.\n\n"
         f"{firma(necesidad, empresa)}"
     )
 
@@ -69,12 +69,15 @@ def _oferta_con_algo_que_pedir(sesion: Session, necesidad_id: int, oferta_id: in
     return oferta, faltan
 
 
-def borrador(sesion: Session, config: Config, necesidad_id: int, oferta_id: int) -> dict | None:
-    """Correo propuesto: {para, asunto, cuerpo, faltan, avisos, con_ia}. No guarda nada."""
+def borrador(
+    sesion: Session, config: Config, necesidad_id: int, oferta_id: int, idioma: str | None = None
+) -> dict | None:
+    """Correo propuesto: {para, asunto, cuerpo, idioma, faltan, avisos, con_ia}. No guarda nada.
+    `idioma` («es» o «en»): el de la pestaña del correo; sin él, el del proveedor."""
     oferta, faltan = _oferta_con_algo_que_pedir(sesion, necesidad_id, oferta_id)
     if oferta is None:
         return None
-    ingles = servicio_ofertas.idioma(oferta) not in servicio_ofertas.IDIOMAS_EN_ESPANOL
+    ingles = servicio_ofertas.correo_en_ingles(oferta, idioma)
     try:
         redactado = ia.redactar_peticion_datos(
             config,
@@ -91,12 +94,13 @@ def borrador(sesion: Session, config: Config, necesidad_id: int, oferta_id: int)
         # Sin la IA, o si no devuelve texto: la lista tal cual, para no perder ningún dato (y en
         # español, que es como está la lista).
         peticion, ingles = "\n".join(f"- {f}" for f in faltan), False
-    if ingles:
+    if ingles and idioma is None:
         avisos = [*avisos, "El proveedor escribe en otro idioma: el correo va en inglés."]
     return {
         "para": ", ".join(servicio_ofertas.destinatarios(oferta)),
         "asunto": asunto_correos(oferta.necesidad),
         "cuerpo": componer_cuerpo(oferta, peticion, ingles, config.empresa_nombre),
+        "idioma": "en" if ingles else "es",
         "faltan": faltan,
         "avisos": avisos,
         "con_ia": con_ia,

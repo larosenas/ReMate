@@ -35,6 +35,8 @@ export default function SelectorArchivo({
   multiple = false,
   accept,
   disabled = false,
+  // Al abrirse en lugar del botón que lo muestra, el foco va a «Elegir».
+  autoFocus = false,
   error,
   // false cuando la pantalla ya muestra aparte la lista de archivos elegidos.
   mostrarSeleccion = true,
@@ -115,6 +117,7 @@ export default function SelectorArchivo({
           type="button"
           className="rounded border border-marca-acento bg-white px-3 py-1.5 font-medium text-marca-acento hover:bg-marca-acento hover:text-white disabled:opacity-50"
           disabled={disabled}
+          autoFocus={autoFocus}
           aria-label={`${etiqueta}: elegir ${multiple ? 'archivos' : 'archivo'}`}
           aria-describedby={error ? `${id}-error` : undefined}
           onClick={() => entrada.current?.click()}

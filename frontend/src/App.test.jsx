@@ -29,7 +29,8 @@ describe('App', () => {
   it('el pie lleva la autoría', () => {
     vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('[]'))
     pintar('/listas')
-    expect(screen.getByRole('contentinfo')).toHaveTextContent('ReMate, desarrollado por Laro Señas')
+    // La versión sale del archivo VERSION de la raíz (ADR 0018).
+    expect(screen.getByRole('contentinfo')).toHaveTextContent(/^ReMate \d+\.\d+\.\d+, desarrollado por Laro Señas/)
   })
 
   it('el enlace «admin» del pie abre el modo admin (ADR 0015)', async () => {

@@ -21,6 +21,10 @@ class Proveedor {
   correo
 }
 
+class Etiqueta {
+  nombre: mecanizado, soldadura…
+}
+
 class Necesidad {
   código AAAAMMDDNN
   título, proyecto
@@ -109,6 +113,7 @@ Necesidad "1" *-- "*" CambioEstado : historial
 CambioEstado "*" -- "1" Peticionario : lo da >
 Necesidad "1" -- "*" CambioPeticionario
 Proveedor "1" -- "1" Historico : tiene >
+Proveedor "*" -- "*" Etiqueta : se clasifica con >
 Historico ..> Retraso : resume
 
 note right of Oferta

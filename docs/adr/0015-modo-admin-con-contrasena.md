@@ -22,8 +22,8 @@ ReMate no tiene inicio de sesión: entra cualquiera de la red interna. El códig
   - **Corregir** las fechas de entrega prevista y real, el número de pedido y el comentario de la entrega, con las mismas reglas que el flujo normal.
   - **Tareas a mano:** recordatorio de entrega, avisos del pedido y caducidad, primero en modo de prueba.
   - **Estado del servidor:** necesidades por estado, archivos y disco, última copia, consumo de la IA en 30 días y avisos y errores en 7 días.
-  - **Registro:** los últimos mensajes de `logs`, por nivel.
-- Todo lo que se hace queda en `logs`, con nivel WARNING.
+  - **Registro:** los últimos mensajes de `logs`, por nivel, cada uno con un botón «−» que lo borra de la tabla (ver «Revisiones»).
+- Todo lo que se hace queda en `logs`, con nivel WARNING, salvo el borrado de un mensaje del registro, que queda en INFO.
 
 ## Alternativas consideradas
 
@@ -41,3 +41,5 @@ ReMate no tiene inicio de sesión: entra cualquiera de la red interna. El códig
 
 - **2026-11-17, revisión de seguridad:** el contador de intentos fallidos era común, así que cualquiera de la red podía bloquear al administrador con 5 contraseñas incorrectas. Ahora el contador y el bloqueo son por IP (`backend/app/admin_sesion.py`): un equipo bloqueado no bloquea a los demás. La tabla de IP se limita a 1000 entradas y se vacía de las que ya no están bloqueadas.
 - **2026-11-20, enlace en el pie:** al principio se entraba con tres clics seguidos en el título (menos de 0,6 s entre ellos). Nadie lo descubría y, como el título lleva al panel, a veces navegaba en vez de abrir el modo admin. Se cambia por el enlace «admin» del pie (`frontend/src/App.jsx`), del mismo color tenue que el texto del pie, y el título solo lleva al panel. La seguridad no cambia: lo que protege es la contraseña.
+- **2026-11-26, borrar mensajes del registro:** cada mensaje del registro tiene un botón «−» que lo borra de la tabla, sin confirmación. Queda un mensaje INFO con su número, no con su texto; en INFO, para no sumar un aviso cada vez que se limpia uno.
+- **2026-11-27, deshacer un reparto:** en una necesidad repartida ([ADR 0017](0017-repartir-una-necesidad-entre-proveedores.md)), «deshacer el último paso» deshace el reparto si ninguna parte ha avanzado, y el buscador encuentra también las partes por su código.

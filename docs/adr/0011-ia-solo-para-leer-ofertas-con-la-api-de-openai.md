@@ -22,7 +22,7 @@ Solo la lectura de las ofertas necesita de verdad una IA: los correos y los adju
 
 ## Decisión
 
-1. **Un solo proveedor y un solo camino:** la API de OpenAI (Responses API, biblioteca `openai`) en desarrollo y en producción. Se quitan Claude Code por terminal y OpenRouter. Configuración: `IA_API_KEY`, `IA_MODELO` (`gpt-5-mini`) e `IA_RAZONAMIENTO` (`low`). El modelo se cambia sin tocar el código.
+1. **Un solo proveedor y un solo camino:** la API de OpenAI (Responses API, biblioteca `openai`) en desarrollo y en producción. Se quitan Claude Code por terminal y OpenRouter. Configuración: `IA_API_KEY`, `IA_MODELO` (`gpt-5-mini`) e `IA_RAZONAMIENTO` (`medium` desde la revisión del 2026-12-10). El modelo se cambia sin tocar el código.
 2. **Qué hace la IA y qué hace el código:**
 
    | Dónde | Con IA | Si la IA no está configurada o falla |
@@ -36,7 +36,7 @@ Solo la lectura de las ofertas necesita de verdad una IA: los correos y los adju
 3. **Los hechos los calcula el código, no la IA.** Al adjudicar, el código compara la oferta elegida con las demás y avisa si no es la más barata o la que antes entrega. Esos hechos se pasan a la IA con la instrucción de no contradecirlos y de pedir el motivo («[INDICAR motivo de la elección]») si los datos no lo explican.
 4. **Consumo mínimo:**
    - Salida estructurada con un esquema JSON estricto: la respuesta siempre trae los campos pedidos, sin ejemplos de JSON en las instrucciones.
-   - Poco razonamiento (`reasoning.effort`, `low` por defecto) y un máximo de 16 000 tokens de salida, que incluye el razonamiento y deja sitio a las ofertas con muchas partidas. Un valor de `IA_RAZONAMIENTO` no admitido impide arrancar.
+   - Razonamiento moderado (`reasoning.effort`, `medium` por defecto; al principio, `low`) y un máximo de 16 000 tokens de salida, que incluye el razonamiento y deja sitio a las ofertas con muchas partidas. Un valor de `IA_RAZONAMIENTO` no admitido impide arrancar.
    - Los PDF van con `detail: low`: el texto se extrae igual y las imágenes de las páginas gastan menos. Word y Excel se pasan a texto en la aplicación.
    - Solo se repite la petición si falla la conexión o el servidor de OpenAI. Una respuesta cortada o no válida no se repite: saldría igual y se pagaría dos veces. Cada intento espera como mucho 120 s.
    - `store=False`: OpenAI no guarda la respuesta para reutilizarla.
@@ -62,3 +62,6 @@ Solo la lectura de las ofertas necesita de verdad una IA: los correos y los adju
 - **2026-11-11:** se añade la petición de datos que faltan (CU-004).
 - **2026-11-17:** límite de llamadas simultáneas (punto 5), tras una revisión de seguridad. Waitress pasa de 8 a 16 hilos ([ADR 0009](0009-servicio-windows-con-winsw.md)). La IA de la adjudicación recibe los comentarios de entregas anteriores.
 - **2026-11-18:** la lectura de ofertas recibe el título y la descripción de la necesidad, para elegir la opción o el tramo de precio que corresponde a lo pedido. El máximo de salida pasa de 4 000 a 16 000 tokens, y el tiempo máximo de 60 a 120 s.
+- **2026-11-26:** una llamada más, para el correo a los proveedores no elegidos (CU-005). Los motivos (cuánto más cara en %, sobre la elegida, y cuántos días más tarde) los calcula el código (`app/servicios/no_seleccion.py`). La IA solo recibe el título de la necesidad, el idioma y de qué tratan los motivos (precio, entrega), sin ninguna cifra, y redacta una frase de introducción. Si esa frase trae cifras (en número o en letra) o el nombre de un proveedor de la necesidad, se descarta: cuando la IA redactaba los motivos, podía cambiar las cifras o saltárselos.
+- **2026-12-04:** una llamada más, para agrupar por pieza las líneas de las ofertas al repartir ([ADR 0019](0019-comparar-lineas-por-pieza.md)).
+- **2026-12-10:** la lectura de ofertas recibe los nombres de las condiciones nuevas de las demás ofertas ([ADR 0020](0020-condiciones-detectadas-por-la-ia.md)). El razonamiento pasa a `medium`, también por defecto en el código: con `probar-ia`, 9 de 10 lecturas bien frente a 4 a 6 con `low` (la misma oferta salía bien unas veces y mal otras). Cada lectura gasta algo más de salida (unos 2 000 a 2 900 tokens frente a 900 a 1 600), lejos del máximo de 16 000.

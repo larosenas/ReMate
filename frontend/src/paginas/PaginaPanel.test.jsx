@@ -136,4 +136,44 @@ describe('PaginaPanel', () => {
     fireEvent.change(screen.getByLabelText('Buscar'), { target: { value: '2602' } })
     expect(codigos()).toEqual(['2026102602'])
   })
+
+  it('una repartida cerrada se ve entregada, con sus proveedores, y se encuentra por sus partes', async () => {
+    // ADR 0017: sus partes ya no vienen en la lista; la original las cuenta.
+    const norte = { id: 6, nombre: 'Norte', email: 'n@norte.test' }
+    const hydra = { id: 7, nombre: 'Hydraulik', email: 'h@hydra.test' }
+    vi.spyOn(globalThis, 'fetch').mockImplementation((ruta) =>
+      ruta === '/api/necesidades'
+        ? respuestaJson([
+            {
+              id: 4,
+              codigo: '2026113002',
+              titulo: 'Repuestos prensa',
+              proyecto: 'Prensa',
+              estado: 'repartida',
+              estado_texto: 'Entregado y repartido',
+              reparto_cerrado: 'entregado',
+              codigos_partes: ['2026113002-A', '2026113002-B'],
+              proveedores_reparto: [norte, hydra],
+              peticionario: { id: 1, nombre_completo: 'Ana Prueba' },
+              creada_en: '2026-11-30T10:00:00+01:00',
+              fecha_entrega_prevista: null,
+              proveedor_adjudicado: null,
+            },
+          ])
+        : respuestaJson({ estado: 'ok', base_de_datos: 'ok' }),
+    )
+    pintar()
+    expect(await screen.findByRole('link', { name: '2026113002' })).toBeInTheDocument()
+    expect(screen.getAllByText('Entregado y repartido', { selector: 'span' })).toHaveLength(2)
+    expect(screen.getByText('Norte, Hydraulik', { selector: 'td' })).toBeInTheDocument()
+    expect([...screen.getByLabelText('Proveedor').options].map((o) => o.textContent)).toEqual(['Todos', 'Hydraulik', 'Norte'])
+    fireEvent.change(screen.getByLabelText('Estado'), { target: { value: 'entregado' } })
+    expect(screen.getByRole('link', { name: '2026113002' })).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Quitar filtros' }))
+    fireEvent.change(screen.getByLabelText('Proveedor'), { target: { value: '7' } })
+    expect(screen.getByRole('link', { name: '2026113002' })).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Quitar filtros' }))
+    fireEvent.change(screen.getByLabelText('Buscar'), { target: { value: '2026113002-B' } })
+    expect(screen.getByRole('link', { name: '2026113002' })).toBeInTheDocument()
+  })
 })

@@ -17,10 +17,10 @@ from datetime import UTC, datetime
 from email_validator import EmailNotValidError, validate_email
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, selectinload
 
 from app.modelos.listas import AvisadoPedidoSap, Peticionario, Proveedor
-from app.modelos.necesidades import CambioPeticionario, Necesidad
+from app.modelos.necesidades import CERRADOS, CambioPeticionario, Necesidad
 
 Modelo = type[Proveedor] | type[Peticionario] | type[AvisadoPedidoSap]
 
@@ -60,8 +60,16 @@ def clave_orden(texto: str) -> str:
     return sin_tildes.casefold()
 
 
+def caracteres_guardables(texto: str, campo: str) -> str:
+    """PostgreSQL no guarda el carácter nulo y UTF-8 no admite sustitutos sueltos: darían
+    un 500."""
+    if any(ord(c) == 0 or 0xD800 <= ord(c) <= 0xDFFF for c in texto):
+        raise DatosNoValidos(campo, "El texto lleva caracteres que no se pueden guardar.")
+    return texto
+
+
 def normalizar_nombre(nombre: str | None) -> str:
-    limpio = " ".join((nombre or "").split())
+    limpio = caracteres_guardables(" ".join((nombre or "").split()), "nombre")
     if not limpio:
         raise DatosNoValidos("nombre", "El nombre es obligatorio.")
     return limpio
@@ -89,6 +97,9 @@ class NoEliminable(Exception):
 
 
 MAXIMO_MOTIVO = 500
+ETIQUETA_CAMBIADA = (
+    "Otra persona ha cambiado o borrado una de las etiquetas a la vez: vuelve a guardar."
+)
 
 
 def _vigente(sesion: Session, modelo: Modelo, registro_id: int, bloquear: bool = False):
@@ -104,6 +115,9 @@ def _vigente(sesion: Session, modelo: Modelo, registro_id: int, bloquear: bool =
 def listar(sesion: Session, modelo: Modelo, incluir_inactivos: bool = False) -> list:
     # Los eliminados no salen nunca, ni siquiera con los inactivos.
     consulta = select(modelo).where(modelo.eliminado_en.is_(None))
+    if modelo is Proveedor:
+        # Sus etiquetas, todas en una consulta.
+        consulta = consulta.options(selectinload(Proveedor.etiquetas))
     if not incluir_inactivos:
         consulta = consulta.where(modelo.activo.is_(True))
     registros = sesion.scalars(consulta).all()
@@ -131,8 +145,9 @@ def _avisos_de_nombre(sesion: Session, modelo: Modelo, nombre: str, excepto_id: 
     return [f"Ya existe otro registro con el nombre «{getattr(otro, _campo_nombre(modelo))}»."]
 
 
-def crear(sesion: Session, modelo: Modelo, nombre: str, email: str):
-    """Crea un registro activo. Devuelve (registro, avisos)."""
+def crear(sesion: Session, modelo: Modelo, nombre: str, email: str, etiquetas=None):
+    """Crea un registro activo. Devuelve (registro, avisos). `etiquetas`: las de un proveedor, ya
+    resueltas (`servicios.etiquetas.resolver`)."""
     nombre = normalizar_nombre(nombre)
     email = normalizar_email(email, solo_ascii=modelo is AvisadoPedidoSap)
     existente = _buscar_por_email(sesion, modelo, email)
@@ -140,13 +155,19 @@ def crear(sesion: Session, modelo: Modelo, nombre: str, email: str):
         raise CorreoDuplicado(existente)
     avisos = _avisos_de_nombre(sesion, modelo, nombre)
     registro = modelo(**{_campo_nombre(modelo): nombre, "email": email, "activo": True})
+    if etiquetas is not None:
+        registro.etiquetas = etiquetas
     sesion.add(registro)
     try:
         sesion.commit()
     except IntegrityError:
         # Otra persona ha dado de alta el mismo correo a la vez: la restricción única lo frena.
         sesion.rollback()
-        raise CorreoDuplicado(_buscar_por_email(sesion, modelo, email)) from None
+        existente = _buscar_por_email(sesion, modelo, email)
+        if existente is None:
+            # No era el correo: una etiqueta que se ha borrado entre medias.
+            raise DatosNoValidos("etiquetas", ETIQUETA_CAMBIADA) from None
+        raise CorreoDuplicado(existente) from None
     return registro, avisos
 
 
@@ -157,8 +178,10 @@ def actualizar(
     nombre: str | None = None,
     email: str | None = None,
     activo: bool | None = None,
+    etiquetas=None,
 ):
-    """Modifica nombre, correo o estado. Devuelve el registro, o None si no existe."""
+    """Modifica nombre, correo, estado o, en un proveedor, sus `etiquetas` (ya resueltas).
+    Devuelve el registro, o None si no existe."""
     registro = _vigente(sesion, modelo, registro_id, bloquear=True)
     if registro is None:
         sesion.rollback()
@@ -178,7 +201,21 @@ def actualizar(
         registro.email = email
     if activo is not None:
         registro.activo = activo
-    sesion.commit()
+    if etiquetas is not None:
+        registro.etiquetas = etiquetas
+    try:
+        sesion.commit()
+    except IntegrityError:
+        sesion.rollback()
+        # Como en `crear`: otra persona ha guardado el mismo correo a la vez o, en
+        # un proveedor, se ha borrado una etiqueta entre medias.
+        if email is not None:
+            existente = _buscar_por_email(sesion, modelo, email, excepto_id=registro_id)
+            if existente is not None:
+                raise CorreoDuplicado(existente) from None
+        if modelo is Proveedor:
+            raise DatosNoValidos("etiquetas", ETIQUETA_CAMBIADA) from None
+        raise
     return registro
 
 
@@ -197,7 +234,7 @@ def necesidades_en_curso(sesion: Session, peticionario_id: int) -> list[Necesida
         select(Necesidad)
         .where(
             Necesidad.peticionario_id == peticionario_id,
-            Necesidad.estado.not_in(("entregado", "cancelada")),
+            Necesidad.estado.not_in(CERRADOS),
         )
         .order_by(Necesidad.codigo)
         .with_for_update()

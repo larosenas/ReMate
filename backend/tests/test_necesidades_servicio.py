@@ -8,10 +8,11 @@ from sqlalchemy import func, select
 
 from app.integraciones import archivos
 from app.integraciones.archivos import ArchivoDemasiadoGrande
-from app.modelos.listas import AvisadoPedidoSap, Peticionario, Proveedor
+from app.modelos.listas import AvisadoPedidoSap, Etiqueta, Peticionario, Proveedor
 from app.modelos.logs import Log
 from app.modelos.necesidades import (
     Adjunto,
+    CambioDatos,
     CambioEstado,
     CambioPeticionario,
     CodigoBorrado,
@@ -36,12 +37,14 @@ def vaciar(s):
         ProveedorSolicitado,
         CambioEstado,
         CambioPeticionario,
+        CambioDatos,
         Adjunto,
         Oferta,
         Necesidad,
         Peticionario,
         Proveedor,
         AvisadoPedidoSap,
+        Etiqueta,
         CodigoBorrado,
         Log,
     ):

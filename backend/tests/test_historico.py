@@ -295,11 +295,14 @@ def test_la_comparativa_y_la_ia_llevan_los_comentarios(cliente, app, datos, monk
     ]
     recibido = []
 
-    def redactar(_config, contexto):
+    def redactar(_config, contexto, ingles=False):
         recibido.append(contexto)
-        return {"descripcion": "d", "resumen": "r", "avisos": []}
+        return {"descripcion": "d", "introduccion": "r", "avisos": []}
 
     monkeypatch.setattr(servicio_adjudicacion.ia, "redactar_adjudicacion", redactar)
-    cliente.post(url(datos, "/adjudicacion/borrador"), json={"oferta_id": datos["oferta"]})
+    borrador = cliente.post(
+        url(datos, "/adjudicacion/borrador"), json={"oferta_id": datos["oferta"]}
+    )
+    assert borrador.status_code == 200, borrador.json
     assert "Comentarios de ingeniería al recibir pedidos anteriores" in recibido[0]
     assert "- FICMEC, entrega del 20.10.2026 («Pedido 2026010201»): Embalaje roto." in recibido[0]

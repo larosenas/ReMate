@@ -30,12 +30,13 @@
 
 ## Extensiones
 
+- **Necesidades repartidas** ([ADR 0017](../adr/0017-repartir-una-necesidad-entre-proveedores.md)): mientras alguna parte siga abierta, el panel muestra la original («Repartida») y cada parte (`AAAAMMDDNN-A`…), porque en las partes hay que actuar. Con todas las partes cerradas, solo sale la original, «Entregado y repartido» (o «Cancelada y repartida» si se cancelaron todas); la incluyen el filtro de ese estado y el de «Repartida», y su detalle dice cómo se repartió.
 - **Histórico en la comparativa:** en la comparativa de ofertas (CU-004), cada proveedor muestra un resumen de su histórico («Sin retrasos» o, por ejemplo, «Retraso medio: 2,4 días por pedido. 2 de 5 pedidos con retraso (40 %)»), sus dos comentarios de entrega más recientes y un enlace a su histórico completo.
 
 ## Reglas de negocio
 
 - La búsqueda por texto no distingue mayúsculas ni tildes. «En curso» deja fuera las entregadas y las canceladas.
-- El filtro de proveedor muestra solo las necesidades adjudicadas a él.
+- El filtro de proveedor muestra solo las necesidades adjudicadas a él. Una repartida sale con los proveedores de sus partes no canceladas, y se encuentra también buscando el código de cualquiera de sus partes.
 - Un pedido cuenta en el histórico desde que se adjudica al proveedor, aunque después se cancele.
 - **Días de retraso de un pedido:** si ya llegó, los días entre la fecha prevista original y la real (0 si llegó a tiempo). Si no ha llegado, la suma de lo avisado.
 - **Retraso medio:** los días de retraso entre todos los pedidos del proveedor, también los que llegaron a tiempo. Por ejemplo, 4 pedidos con 10 y 20 días de retraso en dos de ellos dan 7,5 días por pedido y «2 de 4 pedidos con retraso (50 %)».
@@ -52,6 +53,7 @@
 - Prevista el 20/11, se avisa del 30/11 y llega el 23/11: cuentan 3 días, no 10.
 - 1 día de retraso en 21 pedidos sale como peor que 0 días en 5 pedidos.
 - El listado del panel no hace una consulta por cada necesidad.
+- Una repartida con todas sus partes cerradas sale una sola vez, como «Entregado y repartido», y se encuentra buscando el código de una parte o filtrando por su proveedor.
 
 ## Trazabilidad
 

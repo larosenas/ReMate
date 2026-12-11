@@ -7,7 +7,7 @@ por cualquiera bloquearían el modo admin a todos, y la cookie del modo admin no
 """
 
 from dataclasses import replace
-from unittest.mock import Mock
+from unittest.mock import MagicMock, Mock
 
 import pytest
 from waitress.proxy_headers import proxy_headers_middleware
@@ -45,7 +45,7 @@ def test_rechaza_proxy_que_no_es_una_ip(entorno, monkeypatch, valor):  # noqa: F
 
 def test_waitress_se_fia_solo_del_proxy(entorno, monkeypatch):  # noqa: F811
     monkeypatch.setenv("PROXY_DE_CONFIANZA", PROXY)
-    crear = Mock(return_value=object())
+    crear = Mock(return_value=MagicMock())
     escuchar = Mock()
     monkeypatch.setattr(servir, "create_app", crear)
     monkeypatch.setattr(servir, "serve", escuchar)

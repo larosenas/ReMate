@@ -65,7 +65,9 @@ def test_cu010_panel_no_consulta_el_historial_por_cada_necesidad(cliente, app, a
     assert [n["id"] for n in respuesta.json] == list(reversed(ids))
     assert respuesta.json[-1]["estado"] == "en_cotizacion"
     assert datetime.fromisoformat(respuesta.json[-1]["estado_desde"]) == ultima
-    assert len(consultas) == 1
+    # Una para las necesidades y otra para las partes de las repartidas (ADR 0017):
+    # no crecen con el número de necesidades.
+    assert len(consultas) == 2
 
 
 def test_crea_y_consulta_una_necesidad(cliente, ana_id):
@@ -92,6 +94,38 @@ def test_crea_y_consulta_una_necesidad(cliente, ana_id):
     assert descarga.status_code == 200
     assert descarga.data == b"contenido"
     assert "attachment" in descarga.headers["Content-Disposition"]
+
+
+@pytest.mark.parametrize(
+    ("nombre", "tipo", "abrir", "en_el_navegador"),
+    [
+        ("oferta.pdf", "application/pdf", True, True),
+        ("foto.JPG", "image/jpeg", True, True),
+        ("oferta.pdf", "application/pdf", False, False),
+        # Adjuntos de un .msg que no dice su tipo: decide la extensión.
+        ("oferta.pdf", "application/octet-stream", True, True),
+        ("plano.step", "application/octet-stream", True, False),
+        # Lo que el navegador no muestra se descarga igual (Outlook, Excel…).
+        ("oferta.msg", "application/vnd.ms-outlook", True, False),
+        # Un HTML o un SVG abierto en ReMate podría ejecutar código en su dirección.
+        ("pagina.html", "text/html", True, False),
+        ("dibujo.svg", "image/svg+xml", True, False),
+    ],
+)
+def test_abrir_un_adjunto_en_el_navegador(cliente, ana_id, nombre, tipo, abrir, en_el_navegador):
+    """Los adjuntos de las ofertas se abren al pulsarlos. Solo los PDF y
+    las imágenes, que el navegador muestra sin riesgo; el resto se sigue descargando."""
+    datos = formulario(ana_id)
+    datos["adjuntos"] = [(io.BytesIO(b"contenido"), nombre, tipo)]
+    creada = cliente.post("/api/necesidades", data=datos, content_type="multipart/form-data").json
+    [adjunto] = creada["adjuntos"]
+    consulta = "?abrir=true" if abrir else ""
+    descarga = cliente.get(f"/api/necesidades/{creada['id']}/adjuntos/{adjunto['id']}{consulta}")
+    assert descarga.status_code == 200
+    disposicion = descarga.headers["Content-Disposition"]
+    assert disposicion.startswith("inline" if en_el_navegador else "attachment")
+    assert nombre in disposicion
+    assert descarga.headers["X-Content-Type-Options"] == "nosniff"
 
 
 def test_sin_adjuntos(cliente, ana_id):

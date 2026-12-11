@@ -1,8 +1,10 @@
 """Cliente de IA con la API de OpenAI (Responses API; ADR 0011).
 
 La IA lee las ofertas (CU-004: el correo del proveedor y sus adjuntos) y redacta los textos que
-el ingeniero revisa: la parte central del correo de petición (CU-002) y la descripción para SAP
-con el resumen del correo de adjudicación (CU-005). La comparativa la calcula el código.
+el ingeniero revisa: la parte central del correo de petición (CU-002), la descripción para SAP
+y la frase que presenta lo adjudicado en el correo de adjudicación (CU-005), la petición de los
+datos que faltan (CU-004) y el correo a los proveedores no elegidos (CU-005). La
+comparativa la calcula el código.
 
 La respuesta se pide con un esquema JSON estricto (salidas estructuradas): siempre trae todos los
 campos, con null si no aparecen. Cualquier fallo (sin configurar, red, tiempo de espera,
@@ -18,7 +20,13 @@ import logging
 import math
 import threading
 
-from openai import APIConnectionError, InternalServerError, OpenAI, OpenAIError
+from openai import (
+    APIConnectionError,
+    APIStatusError,
+    InternalServerError,
+    OpenAI,
+    OpenAIError,
+)
 
 from app.config import Config
 from app.servicios.condiciones import CONDICIONES, ESTADOS
@@ -95,8 +103,8 @@ def _una_peticion(cliente: OpenAI, config: Config, tarea: dict, partes: list[dic
         instructions=instrucciones(tarea["instrucciones"], config),
         input=[{"role": "user", "content": partes}],
         text={"format": tarea["formato"]},
-        # Poco razonamiento («low» por defecto, IA_RAZONAMIENTO): leer un documento o redactar un
-        # texto corto no necesita mucho y se paga como salida.
+        # Razonamiento medio («medium» por defecto, IA_RAZONAMIENTO): con
+        # «low» la lectura variaba mucho de una vez a otra; más se paga como salida.
         reasoning={"effort": config.ia_razonamiento},
         max_output_tokens=MAXIMO_SALIDA,
         store=False,
@@ -140,10 +148,26 @@ def _pedir_con_turno(config: Config, tarea: dict, contenido: list[dict]) -> dict
             if intento == INTENTOS:
                 raise ErrorIA("La IA no ha respondido.") from error
         except (OpenAIError, AttributeError, TypeError) as error:
-            # Clave no válida, sin saldo, límite de uso, petición rechazada…: solo el tipo.
-            log.warning("OpenAI ha fallado: %s", type(error).__name__)
+            # Clave no válida, sin saldo, límite de uso, petición rechazada…
+            log.warning("OpenAI ha fallado: %s", _motivo(error))
             raise ErrorIA("La IA no ha respondido.") from error
     raise AssertionError("inalcanzable")
+
+
+def _motivo(error: Exception) -> str:
+    """El tipo del error y, si OpenAI ha contestado, sus campos fijos: código HTTP, `code`,
+    `param` e identificador de la petición (para buscarla en el panel de OpenAI). Nunca el texto
+    del error: puede repetir datos de la oferta o parte de la clave. Con solo el
+    tipo («BadRequestError») no se sabría por qué ha fallado."""
+    motivo = type(error).__name__
+    if not isinstance(error, APIStatusError):
+        return motivo
+    campos = [str(error.status_code)]
+    for nombre in ("code", "param", "request_id"):
+        valor = getattr(error, nombre, None)
+        if valor:
+            campos.append(f"{nombre}={str(valor)[:100]}")
+    return f"{motivo} ({', '.join(campos)})"
 
 
 def _sin_constantes(nombre: str):
@@ -259,18 +283,23 @@ opción que corresponde a lo pedido y para avisar de lo pedido que la oferta no 
 
 Reglas:
 - Usa solo el correo y los adjuntos. Si un dato no aparece, pon null; no inventes.
-- «moneda»: código ISO de tres letras (EUR, USD, PLN…). Si no consta, es ambigua (como $) o hay \
-varias, pon null y avisa. No conviertas importes.
+- «moneda»: código ISO de tres letras (EUR, USD, PLN…). Un símbolo que no deja duda basta: \
+€ es EUR, £ es GBP, zł es PLN, aunque solo salga junto a los precios. Si no consta, pon null \
+(sin avisar: ReMate ya avisa de que falta). Si es ambigua (como $) o hay varias, pon null y \
+avisa. No conviertas importes.
 - Importes, precios y cantidades como números, sin símbolo de moneda ni separador de miles. Ojo \
 con el formato europeo: «1.250,50 €» es 1250.5 y «1.250 €» es 1250; «12,5» es 12.5.
 - Precios unitarios e «importe_sin_iva», siempre sin IVA. Si la oferta solo da importes con IVA, \
 pon null y avisa. No calcules importes con IVA.
-- «importe_sin_iva»: el total sin IVA que da la oferta; si no lo da, null (no lo sumes tú).
+- «importe_sin_iva»: el total sin IVA que da la oferta; si no lo da, null (no lo sumes tú ni \
+avises: ReMate suma las partidas y lo avisa).
 - «precio_unitario» es el de una unidad. Si la oferta da el precio por 100 o por 1000 unidades \
 («4,20 €/100 uds», «precio por mil»), divídelo para dejarlo por unidad y avisa de que lo has \
 hecho. Si una línea solo da su total, divídelo entre la cantidad y avisa.
-- Un descuento o abono que venga como línea aparte («Descuento 10 %», «Dto. pronto pago») va \
-como una línea con su precio unitario en negativo; no lo repartas entre las demás.
+- Un descuento o abono que venga como línea aparte con su importe («Descuento 10 %: -25,00 \
+€») va como una línea con su precio unitario en negativo; no lo repartas entre las demás. Un \
+descuento por pronto pago o un porcentaje sin importe no es una línea: el de pronto pago va en \
+«condiciones_pago» y el de volumen en «condiciones_pedido», sin avisar.
 - Textos en español, aunque la oferta venga en otro idioma, salvo referencias, códigos y \
 nombres propios.
 - Fechas como AAAA-MM-DD. «plazo_entrega»: el plazo del proveedor en español («25 working \
@@ -294,24 +323,48 @@ a lo que pidió el cliente (si no se sabe, la principal) y avisa de las demás c
   - «embalaje»; «incoterm» (Incoterm o condiciones y lugar de entrega: «FCA Barcelona»; \
 «Material: en sus dependencias» o «entrega en sus instalaciones» quiere decir que se entrega en \
 las instalaciones del cliente); «transporte» (portes: quién lo paga o lo organiza; \
-«N/Medios» o «por nuestros medios» es el proveedor); «incluye_precio» (qué incluye el \
-precio: utillaje, ensayos, certificados…); «validez» (de la oferta); «materia_prima» (solo \
-una cláusula de revisión del precio según el coste del material o un recargo por aleación; no \
-dónde se entrega el material ni quién lo pone); «utillaje» (su coste, propiedad o \
-amortización); «tratamientos» (tratamientos térmicos o recubrimientos); «condiciones_pedido» \
-(pedido mínimo, lotes, descuentos por volumen…).
+«N/Medios» o «por nuestros medios» es el proveedor); «incluye_precio» (qué incluye el precio: \
+utillaje, ensayos, montaje…); «validez» (de la oferta); «materia_prima» (solo una cláusula de \
+revisión del precio según el coste del material o un recargo por aleación; no dónde se entrega el \
+material ni quién lo pone); «utillaje» (su coste, propiedad o amortización); «tratamientos» \
+(tratamientos térmicos o recubrimientos); «condiciones_pedido» (pedido mínimo, lotes, descuentos \
+por volumen…).
   - Estados: «especificado» (la oferta dice cómo es: pon en «texto» lo que dice), «incluido» \
-(está incluido en el precio), «no_incluido» (dice que no está incluido o se cobra aparte), \
+(está incluido en el precio: «incluido», «sin coste adicional», «sin cargo»), «no_incluido» \
+(dice que no está incluido o se cobra aparte), \
 «no_aplica» (dice que no aplica a esta compra) y «no_especificado» (no lo dice; «texto» null). \
 Con «incluido» o «no_incluido», «texto» solo si añade algo (por ejemplo, el importe aparte).
   - No inventes ni deduzcas: si la oferta no lo dice, «no_especificado». No deduzcas el \
 transporte del Incoterm. No cambies el sentido de lo que dice.
   - No repitas aquí el plazo de entrega, las condiciones de pago ni el importe: tienen su campo.
   - «texto» en español y breve, como lo diría la oferta.
-- «otros»: información adicional que afecta a la compra y no encaja en ningún otro campo (por \
-ejemplo, la garantía), en pocas frases; si no hay, null.
-- «avisos»: datos dudosos, ilegibles o contradictorios que el ingeniero debe comprobar. En \
-impersonal o tratando de tú al ingeniero («Comprueba…»), nunca en primera persona."""
+- «otras_condiciones»: otras condiciones de la compra que la oferta menciona y no son ninguna de \
+las nueve (por ejemplo, garantía, certificados de material, documentación, montaje o puesta en \
+marcha, formación), cada una con «nombre» (corto, en español, como título de una fila: \
+«Garantía»), «estado» y «texto», como las nueve. Solo las que la oferta menciona: nunca con \
+«no_especificado». Si antes de la oferta vienen «Condiciones que ya han salido en otras \
+ofertas» y una es la misma o del mismo tipo (cualquier certificado del material, de calidad o \
+de inspección, como «certificado 3.1»; cualquier garantía), usa exactamente ese nombre y pon el \
+detalle en «texto», para que se comparen en la misma fila. No repitas aquí las nueve, el plazo \
+de entrega, las condiciones de pago (tampoco un descuento por pronto pago) ni el importe. Si no \
+hay, lista vacía. Los certificados y la garantía van siempre en «otras_condiciones», aunque \
+estén incluidos en el precio, para que salgan en la misma fila en todas las ofertas.
+- «otros»: información adicional que afecta a la compra y no encaja en ningún otro campo ni es \
+una condición, en pocas frases; si no hay, null.
+- «avisos»: lo que el ingeniero tiene que comprobar o saber y no ve en los datos. Solo lo \
+dudoso, ilegible o contradictorio, lo pedido que la oferta no incluye, las otras opciones o \
+tramos, y lo que has tenido que interpretar o calcular (precio por 100 o por 1000, total de una \
+línea dividido entre la cantidad, plazo que no se cuenta desde el pedido).
+  - No avises de lo que la oferta dice claro y ya va en su campo (por ejemplo, «transporte no \
+incluido» va en «transporte» como «no_incluido»), ni de lo que no dice (va como null o \
+«no_especificado»: por ejemplo, ni del número de oferta o las condiciones de pago que no da), ni \
+de un plazo contado desde el pedido, que es lo normal, ni describas lo que has rellenado. Ni \
+des consejos generales (qué más pedir o comprobar) si la oferta no da motivo.
+  - ReMate ya avisa de la moneda, el importe y la fecha de entrega que faltan, de las líneas \
+que no ha podido guardar y de los descuentos: no lo repitas.
+  - Cada aviso, una frase corta, en lenguaje normal y sin los nombres internos de los campos \
+(«importe sin IVA», no «importe_sin_iva»; «vacío», no «null»). En impersonal o tratando de tú \
+al ingeniero («Comprueba…»), nunca en primera persona. Si no hay nada que avisar, lista vacía."""
 
 
 def _nulo(tipo: str) -> dict:
@@ -349,6 +402,16 @@ _FORMATO_CONDICIONES = {
     "required": [clave for clave, _ in CONDICIONES],
     "properties": {clave: _UNA_CONDICION for clave, _ in CONDICIONES},
 }
+# Las que no son ninguna de las nueve, con su nombre (ADR 0020).
+_FORMATO_OTRAS_CONDICIONES = {
+    "type": "array",
+    "items": {
+        "type": "object",
+        "additionalProperties": False,
+        "required": ["nombre", "estado", "texto"],
+        "properties": {"nombre": {"type": "string"}, **_UNA_CONDICION["properties"]},
+    },
+}
 
 
 # Salida estructurada estricta (guía «Structured outputs» de OpenAI): todos los campos son
@@ -363,7 +426,7 @@ FORMATO_OFERTA = {
         "required": [
             "moneda", "proveedor", "numero_oferta", "lineas", "importe_sin_iva",
             "plazo_entrega", "fecha_entrega", "mes_entrega", "anio_mes_entrega",
-            "condiciones_pago", "condiciones", "otros", "idioma", "avisos",
+            "condiciones_pago", "condiciones", "otras_condiciones", "otros", "idioma", "avisos",
         ],
         "properties": {
             "moneda": _nulo("string"),
@@ -401,6 +464,7 @@ FORMATO_OFERTA = {
             "anio_mes_entrega": _nulo("integer"),
             "condiciones_pago": _nulo("string"),
             "condiciones": _FORMATO_CONDICIONES,
+            "otras_condiciones": _FORMATO_OTRAS_CONDICIONES,
             "otros": _nulo("string"),
             # Para escribir en inglés al proveedor extranjero (petición de datos).
             "idioma": _nulo("string"),
@@ -440,10 +504,11 @@ def _avisos_de(datos: dict) -> list[str]:
 INSTRUCCIONES_PETICION = """\
 Ayudas al departamento de ingeniería de <EMPRESA> a pedir ofertas a proveedores.
 El ingeniero escribe la descripción de la necesidad como notas para sí mismo, sin orden. Tú la \
-conviertes en la parte central de un correo de petición de oferta en español, con un tono técnico, \
-profesional y natural, como lo escribiría un ingeniero a un proveedor industrial. No copies las \
-notas ni las conviertas en una plantilla: comprende la necesidad, agrupa la información \
-relacionada y reescríbela.
+conviertes en la parte central de un correo de petición de oferta, en el idioma que se indica \
+(español o inglés; las notas llegan en español: si el correo va en inglés, redáctalo en inglés), \
+con un tono técnico, profesional y natural, como lo escribiría un ingeniero a un proveedor \
+industrial. No copies las notas ni las conviertas en una plantilla: comprende la necesidad, \
+agrupa la información relacionada y reescríbela.
 
 La aplicación pone el resto del correo alrededor de tu texto, así:
 «Buenos días:
@@ -453,7 +518,8 @@ En su oferta, indiquen por favor el precio y el plazo de entrega.
 Adjuntamos la documentación disponible. Para facilitar el seguimiento, mantengan por favor la \
 referencia … en el asunto de su respuesta.
 Quedamos a la espera de su respuesta.»
-(La frase «Adjuntamos la documentación disponible.» solo sale si hay documentos adjuntos.)
+(La frase «Adjuntamos la documentación disponible.» solo sale si hay documentos adjuntos. Si el \
+correo va en inglés, la aplicación pone ese mismo texto en inglés.)
 
 Cómo se ordena tu texto:
 - Empieza directamente por el objeto de la petición; tu texto sigue a «les solicitamos oferta \
@@ -514,10 +580,16 @@ Avisos (para el ingeniero, no para el proveedor): en impersonal o tratando de t�
 FORMATO_PETICION = _formato("peticion", {"peticion": {"type": "string"}, "avisos": _AVISOS})
 
 
-def redactar_peticion(config: Config, descripcion: str, nombres_adjuntos: list[str]) -> dict:
-    """CU-002 — Parte central del correo de petición de oferta: {peticion, avisos}."""
+def redactar_peticion(
+    config: Config, descripcion: str, nombres_adjuntos: list[str], ingles: bool = False
+) -> dict:
+    """CU-002 — Parte central del correo de petición de oferta: {peticion, avisos}. `ingles`:
+    para la pestaña «Inglés» del correo; se envían los mismos datos."""
     adjuntos = "\n".join(f"- {n}" for n in nombres_adjuntos) or "(ninguno)"
-    contenido = f"Descripción de la necesidad:\n{descripcion}\n\nDocumentos adjuntos:\n{adjuntos}"
+    contenido = (
+        f"Idioma del correo: {'inglés' if ingles else 'español'}\n\n"
+        f"Descripción de la necesidad:\n{descripcion}\n\nDocumentos adjuntos:\n{adjuntos}"
+    )
     tarea = {"instrucciones": INSTRUCCIONES_PETICION, "formato": FORMATO_PETICION}
     datos = _pedir_json(config, tarea, contenido)
     return {"peticion": _texto_de(datos, "peticion"), "avisos": _avisos_de(datos)}
@@ -525,7 +597,8 @@ def redactar_peticion(config: Config, descripcion: str, nombres_adjuntos: list[s
 
 INSTRUCCIONES_ADJUDICACION = """\
 Ayudas al departamento de ingeniería de <EMPRESA> cuando se elige la oferta de un proveedor.
-Redacta en español dos textos:
+Redacta dos textos: «descripcion», siempre en español, e «introduccion», en el idioma de la \
+introducción que se indica (español o inglés; en español si no se indica).
 
 1. «descripcion»: la descripción de la inversión para la solicitud de compra en SAP. Un texto \
 breve (de 3 a 6 líneas) con el proceso o máquina afectados, las referencias, el proyecto, si es \
@@ -533,9 +606,11 @@ proveedor único (solo si hay una sola oferta) y un resumen de por qué se ha el
 frente a las demás (precio, plazo, condiciones). No escribas «SOLICITADO POR» ni «IR»: esas \
 líneas las pone la aplicación. Si los datos dicen que la aplicación ya pone una línea de \
 proveedor único o de pocos proveedores consultados, no la repitas ni des otro motivo.
-2. «resumen»: una o dos frases (o una lista breve con guiones) con lo que se adjudica al \
-proveedor, para el correo en el que se le comunica (por ejemplo: «4 rodamientos 6204-2RS de \
-acero inoxidable»). Sin saludo, despedida, firma, fechas ni precios.
+2. «introduccion»: una sola frase corta, terminada en dos puntos, que presenta lo que se \
+adjudica al proveedor en el correo en el que se le comunica (por ejemplo: «Suministro de los \
+utillajes y perfiles según las siguientes líneas:»). Debajo, la aplicación pone la lista de las \
+líneas de la oferta con sus cantidades, una por línea: no enumeres piezas, cantidades ni \
+referencias. Sin saludo, despedida, firma, fechas ni precios.
 
 Reglas:
 - Usa solo los datos que se te dan. No inventes importes, referencias, piezas ni motivos.
@@ -557,28 +632,42 @@ garantía, histórico del proveedor…).
 ingeniería al recibir pedidos de esos proveedores (por ejemplo, un paquete que llegó dañado). \
 Tenlos en cuenta al justificar la elección cuando sean relevantes, sin exagerarlos ni sacar \
 conclusiones que no digan.
+- Si los datos dicen que esta necesidad es una parte de un reparto entre varios proveedores, \
+la «descripcion» trata solo de lo que se adjudica en esta parte: no digas que es la única oferta \
+ni que falta lo que se pide a los demás proveedores (puedes decir que el resto se pide a otro \
+proveedor). Para justificar la elección, compara las líneas de esta parte con las mismas piezas \
+en las ofertas de la necesidad original (precio unitario, plazo, condiciones), solo cuando esté \
+claro que son la misma pieza; los importes totales de las ofertas no son comparables con el de \
+la parte. La «introduccion» va al proveedor, que no debe saber que se ha repartido: no \
+menciones el reparto, las partes ni a otros proveedores.
+- Escribe los importes con coma decimal, como en España (por ejemplo, «96,00 EUR»).
 - Si los datos no explican por qué se elige esta oferta, no inventes el motivo: escribe en la \
 descripción «[INDICAR motivo de la elección]» y añade un aviso.
 - Si falta un dato importante para justificar la elección, añade un aviso.
-- «descripcion», en impersonal (la lee quien tramita la compra en SAP); «resumen», neutro, para \
-el proveedor (sin dirigirse a nadie). Nunca en primera persona del singular.
+- «descripcion», en impersonal (la lee quien tramita la compra en SAP); «introduccion», neutra, \
+para el proveedor (sin dirigirse a nadie). Nunca en primera persona del singular.
 - «avisos» (para el ingeniero): en impersonal o tratando de tú (por ejemplo, «Se ha tomado…», \
 «Comprueba…»), nunca en primera persona («he tomado») ni con «vosotros» («comprobad»)."""
 
 FORMATO_ADJUDICACION = _formato(
     "adjudicacion",
-    {"descripcion": {"type": "string"}, "resumen": {"type": "string"}, "avisos": _AVISOS},
+    {"descripcion": {"type": "string"}, "introduccion": {"type": "string"}, "avisos": _AVISOS},
 )
 
 
-def redactar_adjudicacion(config: Config, contexto: str) -> dict:
-    """CU-005 — En una sola llamada: descripción de la inversión para SAP y resumen de lo
-    adjudicado para el correo. Devuelve {descripcion, resumen, avisos}."""
+def redactar_adjudicacion(config: Config, contexto: str, ingles: bool = False) -> dict:
+    """CU-005 — En una sola llamada: descripción de la inversión para SAP y la frase que presenta
+    lo adjudicado en el correo (la lista de líneas la pone la aplicación). Devuelve
+    {descripcion, introduccion, avisos}. `ingles`: la frase en inglés, para la pestaña «Inglés»
+    del correo; la descripción sigue en español."""
     tarea = {"instrucciones": INSTRUCCIONES_ADJUDICACION, "formato": FORMATO_ADJUDICACION}
+    if ingles:
+        contexto = f"Idioma de la introducción: inglés\n\n{contexto}"
     datos = _pedir_json(config, tarea, contexto)
     return {
         "descripcion": _texto_de(datos, "descripcion"),
-        "resumen": _texto_de(datos, "resumen"),
+        # Sin frase no se pierde la descripción: la pone ReMate.
+        "introduccion": i.strip() if isinstance(i := datos.get("introduccion"), str) else "",
         "avisos": _avisos_de(datos),
     }
 
@@ -636,3 +725,52 @@ def redactar_peticion_datos(
     tarea = {"instrucciones": INSTRUCCIONES_PETICION_DATOS, "formato": FORMATO_PETICION_DATOS}
     datos = _pedir_json(config, tarea, contenido)
     return {"peticion": _texto_de(datos, "peticion"), "avisos": _avisos_de(datos)}
+
+
+INSTRUCCIONES_NO_SELECCION = """\
+Ayudas al departamento de ingeniería de <EMPRESA> a comunicar a un proveedor que su oferta no \
+se ha elegido. Recibes el título de la necesidad y de qué tratan los motivos («precio», «entrega» \
+o los dos). Redacta, en el idioma que se indica (español o inglés), una sola frase breve y cordial \
+que presente los motivos; la aplicación pone justo después los motivos exactos, con sus cifras.
+
+El correo queda así:
+«Buenos días:
+Gracias por su oferta … para «…». Tras comparar todas las ofertas recibidas, hemos decidido \
+adjudicar el pedido a otro proveedor.
+[TU FRASE] [LOS MOTIVOS, que pone la aplicación; por ejemplo: «Su oferta era un … % más cara \
+que la seleccionada.»]
+Agradecemos el tiempo dedicado a preparar la oferta y esperamos contar con ustedes en próximas \
+ocasiones.
+Un saludo, …»
+
+Reglas:
+- Una sola frase, de menos de 200 caracteres, que enlace con los motivos (por ejemplo, «Le \
+indicamos a continuación en qué aspecto su oferta quedó por detrás de la seleccionada:» o, si \
+son los dos, «… en qué aspectos …»).
+- Sin ninguna cifra, ni en número ni en letra, y sin porcentajes ni fechas: las pone la \
+aplicación.
+- No des ningún motivo, ni otro distinto de los indicados, ni hables de la oferta elegida ni de \
+ningún proveedor por su nombre, ni des consejos para la próxima vez.
+- Sin saludo, despedida, firma, asunto ni agradecimientos: los pone la aplicación.
+- Trata de usted al proveedor; no escribas en impersonal. En inglés, un tono cortés y directo.
+- «avisos» (para el ingeniero, en impersonal o tratando de tú, nunca en primera persona): solo \
+si algo de los datos no se entiende; si no, vacío."""
+
+FORMATO_NO_SELECCION = _formato(
+    "no_seleccion", {"introduccion": {"type": "string"}, "avisos": _AVISOS}
+)
+
+
+def redactar_no_seleccion(
+    config: Config, *, titulo: str, temas: list[str], ingles: bool = False
+) -> dict:
+    """CU-005 — Frase que presenta los motivos del correo a un proveedor no elegido:
+    {introduccion, avisos}. Solo se envían el título de la necesidad y de qué tratan los motivos
+    («precio», «entrega»): ninguna cifra, ni el proveedor elegido."""
+    contenido = (
+        f"Idioma del correo: {'inglés' if ingles else 'español'}\n"
+        f"Necesidad: {titulo}\nLos motivos tratan de: {', '.join(temas)}"
+    )
+    tarea = {"instrucciones": INSTRUCCIONES_NO_SELECCION, "formato": FORMATO_NO_SELECCION}
+    datos = _pedir_json(config, tarea, contenido)
+    return {"introduccion": _texto_de(datos, "introduccion"), "avisos": _avisos_de(datos)}

@@ -33,7 +33,10 @@ def test_url_con_caracteres_reservados(contrasena):
 def test_salud_responde_con_base_de_datos(cliente):
     respuesta = cliente.get("/api/salud")
     assert respuesta.status_code == 200
-    assert respuesta.get_json() == {"estado": "ok", "base_de_datos": "ok"}
+    datos = respuesta.get_json()
+    assert datos["estado"] == "ok"
+    assert datos["base_de_datos"] == "ok"
+    assert set(datos) == {"estado", "base_de_datos", "version"}  # la versión: test_version.py
 
 
 def test_documentacion_openapi_disponible(cliente):

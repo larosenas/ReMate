@@ -14,6 +14,7 @@ Diagrama: [modelo de dominio](../diagramas/salidas/modelo-de-dominio.png) (fuent
 | --- | --- | --- |
 | **Peticionario** | Ingeniero que necesita la pieza y lleva la compra. Sin inicio de sesión: en cada paso se elige quién lo hace | CU-001, CU-003 |
 | **Proveedor** | Empresa a la que se piden ofertas y que, si se le adjudica, sirve el pedido | CU-002, CU-003 |
+| **Etiqueta** | Lo que hace un proveedor (mecanizado, utillajes, soldadura…); un proveedor lleva varias y sirven para filtrar al pedir ofertas | CU-002, CU-003 |
 | **Avisado del pedido** | Persona (normalmente de Compras) a la que se avisa cuando hay que emitir el pedido en el ERP | CU-003, CU-006 |
 | **Necesidad** | Una compra: lo que hace falta (título, proyecto y descripción), quién la pide y en qué paso está. Se identifica con un código `AAAAMMDDNN` | CU-001 a CU-010 |
 | **Documento de la necesidad** | Planos, fotos u otros archivos que explican lo que hace falta | CU-001 |

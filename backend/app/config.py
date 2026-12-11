@@ -42,8 +42,9 @@ class Config:
     # OpenAI (opcional): si falta algo, las ofertas se completan a mano.
     ia_api_key: str = ""
     ia_modelo: str = ""
-    # Cuánto razona el modelo al leer una oferta; se paga como salida (ADR 0011).
-    ia_razonamiento: str = "low"
+    # Cuánto razona el modelo al leer una oferta; se paga como salida (ADR 0011). «medium»: con
+    # «low» la misma oferta salía bien unas veces y mal otras (probar-ia).
+    ia_razonamiento: str = "medium"
     # Correo saliente del recordatorio de entrega (CU-009). Sin SMTP_HOST no se envía nada.
     smtp_host: str = ""
     smtp_port: int = 587
@@ -165,7 +166,7 @@ def cargar_config() -> Config:
         raise ErrorDeConfiguracion("HOST debe ser una dirección IP (IPv4 o IPv6).") from error
     # Valores de la API de OpenAI; cada modelo admite algunos (guía «Reasoning»). Mal escrito, la
     # petición fallaría en cada oferta: mejor no arrancar.
-    razonamiento = os.environ.get("IA_RAZONAMIENTO", "").strip().lower() or "low"
+    razonamiento = os.environ.get("IA_RAZONAMIENTO", "").strip().lower() or "medium"
     if razonamiento not in RAZONAMIENTOS:
         raise ErrorDeConfiguracion("IA_RAZONAMIENTO debe ser uno de: " + ", ".join(RAZONAMIENTOS))
     port = os.environ.get("PORT", "").strip() or "2905"

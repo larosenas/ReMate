@@ -17,6 +17,10 @@ class ArchivoAdjunto:
     datos: bytes
 
 
+def _codificable(texto: str) -> str:
+    return texto.encode("utf-8", "replace").decode("utf-8")
+
+
 def componer(
     asunto: str,
     cuerpo: str,
@@ -26,6 +30,9 @@ def componer(
     adjuntos: list[ArchivoAdjunto] = (),
 ) -> bytes:
     mensaje = EmailMessage(policy=SMTP)
+    # Un carácter sustituto suelto («\ud800», que puede llegar en el JSON) no se puede codificar y
+    # daría un error 500: se cambia por «?».
+    asunto, cuerpo = (_codificable(t) for t in (asunto, cuerpo))
     # Las cabeceras no admiten saltos de línea (segunda barrera; el título ya se guarda sin ellos).
     mensaje["Subject"] = " ".join(asunto.split())
     if para:

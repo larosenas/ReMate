@@ -3,6 +3,7 @@ comprueba que se prepara el contenido como en «Analizar» y que se compara bien
 
 import json
 from email.message import EmailMessage
+from types import SimpleNamespace
 
 from app.integraciones import ia
 
@@ -167,3 +168,97 @@ def test_sin_casos(app, tmp_path):
     salida = app.test_cli_runner().invoke(args=["probar-ia", str(tmp_path)])
     assert salida.exit_code == 1
     assert "No hay casos" in salida.output
+
+
+RESPUESTA_CON_OTRAS = {
+    **RESPUESTA,
+    "otras_condiciones": [
+        {"nombre": "Garantía", "estado": "especificado", "texto": "12 meses"},
+        {"nombre": "Certificado de material 3.1", "estado": "incluido", "texto": "EN 10204"},
+    ],
+    "avisos": ["No se ofertan los juegos de postizos.", "Falta la moneda de la oferta."],
+}
+
+
+def test_condiciones_nuevas_y_avisos_que_no_deben_salir(app, tmp_path, monkeypatch):
+    """Para probar el ADR 0020 y los avisos repetidos de la IA con ofertas reales.
+    `otras_condiciones` compara el conjunto entero (por la clave del nombre, como la
+    comparativa); `{}` es «ninguna»."""
+    monkeypatch.setattr(ia, "leer_oferta", lambda _c, _p: RESPUESTA_CON_OTRAS)
+    _caso(
+        tmp_path / "1-bien",
+        {
+            "otras_condiciones": {"garantia": "especificado", "Certificado de material 3.1":
+                                  "incluido"},
+            "avisos_no_contienen": ["descuento"],
+        },
+    )  # fmt: skip
+    _caso(
+        tmp_path / "2-mal",
+        {
+            "otras_condiciones": {"Garantía": "incluido", "Plazo de pago": "especificado"},
+            "avisos_no_contienen": ["POSTIZOS"],
+        },
+    )
+    _caso(tmp_path / "3-ninguna", {"otras_condiciones": {}})
+
+    salida = app.test_cli_runner().invoke(args=["probar-ia", str(tmp_path)])
+
+    assert "BIEN   1-bien" in salida.output
+    assert "condición nueva «Garantía»: «incluido» ≠ «especificado»" in salida.output
+    assert "condición nueva «Plazo de pago»: «especificado» ≠ «None»" in salida.output
+    assert "condición nueva no esperada: «Certificado de material 3.1» (incluido)" in (
+        salida.output
+    )
+    assert "un aviso dice «POSTIZOS»: «La IA avisa: No se ofertan los juegos de postizos.»" in (
+        salida.output
+    )
+    assert "FALLA  3-ninguna" in salida.output
+    assert "1 de 3 casos bien." in salida.output
+
+
+def test_nombres_de_las_otras_ofertas_como_en_la_aplicacion(app, tmp_path, monkeypatch):
+    """Las condiciones de las demás ofertas de la necesidad (ADR 0020) se mandan como en
+    «Analizar», desde `condiciones-de-otras-ofertas.txt`, que no es parte de la oferta."""
+    recibido = []
+    monkeypatch.setattr(ia, "leer_oferta", lambda _c, partes: recibido.append(partes) or RESPUESTA)
+    _caso(tmp_path / "caso", {"moneda": "EUR"})
+    (tmp_path / "caso" / "condiciones-de-otras-ofertas.txt").write_text(
+        "\ufeffGarantía\n\n  Certificado de material 3.1  \n", encoding="utf-8"
+    )
+    salida = app.test_cli_runner().invoke(args=["probar-ia", str(tmp_path)])
+    assert "BIEN   caso" in salida.output
+    textos = [p.get("text", "") for p in recibido[0]]
+    assert textos[1] == (
+        "Condiciones que ya han salido en otras ofertas (no son parte de esta oferta):\n"
+        "- Garantía\n- Certificado de material 3.1"
+    )
+    assert not any("condiciones-de-otras-ofertas" in t for t in textos)
+
+
+def test_se_ven_los_tokens_de_cada_caso(app, tmp_path, monkeypatch):
+    """Los tokens de salida de cada lectura, y si se acercan al máximo."""
+
+    def leer_oferta(_config, _partes):
+        uso = SimpleNamespace(input_tokens=9000, output_tokens=14_000)
+        ia._registrar_uso(SimpleNamespace(usage=uso), "prueba")
+        return RESPUESTA
+
+    monkeypatch.setattr(ia, "leer_oferta", leer_oferta)
+    _caso(tmp_path / "caso", {"moneda": "EUR"})
+    salida = app.test_cli_runner().invoke(args=["probar-ia", str(tmp_path)])
+    assert "BIEN   caso" in salida.output
+    assert "tokens: entrada 9000, salida 14000 (cerca del máximo de 16000)" in salida.output
+
+
+def test_esperado_con_las_claves_nuevas_mal(app, tmp_path, monkeypatch):
+    llamadas = []
+    monkeypatch.setattr(ia, "leer_oferta", lambda _c, _p: llamadas.append(1) or RESPUESTA)
+    _caso(tmp_path / "1-otras-lista", {"otras_condiciones": ["Garantía"]})
+    _caso(tmp_path / "2-estado-raro", {"otras_condiciones": {"Garantía": "si"}})
+    _caso(tmp_path / "3-no-contienen", {"avisos_no_contienen": "moneda"})
+    salida = app.test_cli_runner().invoke(args=["probar-ia", str(tmp_path)])
+    assert "«otras_condiciones» tiene que ser un objeto" in salida.output
+    assert "el estado de «Garantía» tiene que ser uno de" in salida.output
+    assert "«avisos_no_contienen» tiene que ser una lista" in salida.output
+    assert llamadas == []

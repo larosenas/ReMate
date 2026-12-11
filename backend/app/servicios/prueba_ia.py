@@ -11,16 +11,26 @@ Cada subcarpeta es un caso:
   sueltos (PDF, imágenes, Word, Excel o texto);
 - `necesidad.txt` (opcional): en la primera línea el título y debajo la descripción, como lo
   que pidió el cliente;
+- `condiciones-de-otras-ofertas.txt` (opcional): un nombre por línea, las condiciones nuevas
+  que ya han salido en otras ofertas de la necesidad; se mandan como en «Analizar» (ADR 0020);
 - `esperado.json`: solo lo que se quiere comprobar, por ejemplo
   {"moneda": "EUR", "importe_sin_iva": "819.00", "fecha_entrega_estimada": "2026-11-26",
    "lineas": [{"cantidad": "3", "precio_unitario": "13", "fecha_entrega": "2026-11-11"}],
-   "condiciones": {"incoterm": "especificado"}, "avisos_contienen": ["no oferta"]}
+   "condiciones": {"incoterm": "especificado"},
+   "otras_condiciones": {"Garantía": "especificado"},
+   "avisos_contienen": ["no oferta"], "avisos_no_contienen": ["moneda"]}
+  `otras_condiciones` son todas las condiciones nuevas que tienen que salir, por su nombre (sin
+  importar mayúsculas ni tildes, como en la comparativa); `{}` es que no salga ninguna.
+
+Con cada caso salen los tokens de la lectura, para ver si se acercan al máximo (la
+respuesta podría quedar cortada).
 
 Cada llamada se paga (unos céntimos por oferta) y envía la oferta a OpenAI, como «Analizar»
 (CU-004).
 """
 
 import json
+import logging
 from dataclasses import dataclass, field
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
@@ -28,11 +38,12 @@ from types import SimpleNamespace
 
 from app.config import Config
 from app.integraciones import adjuntos_ia, correos_entrada, ia
-from app.servicios import ofertas
+from app.servicios import condiciones, ofertas
 
 CORREOS = (".eml", ".msg")
 FORMATOS = {".pdf": "pdf", ".docx": "word", ".docm": "word", ".xlsx": "excel", ".xlsm": "excel"}
-ESPECIALES = ("esperado.json", "necesidad.txt")
+OTRAS_OFERTAS = "condiciones-de-otras-ofertas.txt"
+ESPECIALES = ("esperado.json", "necesidad.txt", OTRAS_OFERTAS)
 
 
 def _buscar(carpeta: Path, nombre: str) -> Path | None:
@@ -49,7 +60,9 @@ def _especial(archivo: Path) -> bool:
     """El esperado o la necesidad, también sus copias («esperado - copia.json»): nunca van a la
     IA, que vería las respuestas."""
     nombre = archivo.name.lower()
-    return nombre in ESPECIALES or nombre.startswith(("esperado", "necesidad"))
+    return nombre in ESPECIALES or nombre.startswith(
+        ("esperado", "necesidad", "condiciones-de-otras")
+    )
 
 
 @dataclass
@@ -57,6 +70,8 @@ class Resultado:
     caso: str
     diferencias: list[str] = field(default_factory=list)
     error: str | None = None
+    # (entrada, salida) de cada llamada a la IA del caso.
+    tokens: list[tuple[int, int]] = field(default_factory=list)
 
     @property
     def bien(self) -> bool:
@@ -90,6 +105,12 @@ def preparar_caso(carpeta: Path) -> tuple[adjuntos_ia.Contenido, SimpleNamespace
         contenido.texto(
             "Lo que pidió el cliente (no es parte de la oferta)",
             f"Título: {titulo.strip()}\nDescripción del ingeniero:\n{descripcion.strip()}",
+        )
+    otras = _buscar(carpeta, OTRAS_OFERTAS)
+    if otras is not None:
+        nombres = otras.read_text(encoding="utf-8-sig").splitlines()
+        ofertas.anadir_condiciones_de_las_demas(
+            contenido, [n.strip() for n in nombres if n.strip()]
         )
     archivos = sorted(
         (a for a in carpeta.iterdir() if a.is_file() and not _especial(a)),
@@ -159,14 +180,37 @@ def comparar(esperado: dict, oferta, avisos: list[str]) -> list[str]:
                 obtenido = (leidas.get(clave) or {}).get("estado")
                 if obtenido != estado:
                     diferencias.append(f"condición {clave}: «{estado}» ≠ «{obtenido}»")
+        elif campo == "otras_condiciones":
+            diferencias += _comparar_otras(valor, oferta.condiciones or {})
         elif campo == "avisos_contienen":
             for texto in valor:
                 if not any(texto.lower() in a.lower() for a in avisos):
                     diferencias.append(f"ningún aviso dice «{texto}»")
+        elif campo == "avisos_no_contienen":
+            for texto in valor:
+                for aviso in avisos:
+                    if texto.lower() in aviso.lower():
+                        diferencias.append(f"un aviso dice «{texto}»: «{aviso}»")
         else:
             obtenido = _texto(getattr(oferta, campo, None))
             if not _igual(valor, obtenido):
                 diferencias.append(f"{campo}: «{valor}» ≠ «{obtenido}»")
+    return diferencias
+
+
+def _comparar_otras(esperadas: dict, leidas: dict) -> list[str]:
+    """Las condiciones nuevas (ADR 0020): las esperadas, con su estado, y ninguna más. Se buscan
+    por la clave de su nombre, como en la comparativa («garantia» y «Garantía» son la misma)."""
+    nuevas = {c: v for c, v in leidas.items() if c not in dict(condiciones.CONDICIONES)}
+    diferencias = []
+    for nombre, estado in esperadas.items():
+        obtenido = (nuevas.pop(condiciones.clave_de(nombre), None) or {}).get("estado")
+        if obtenido != estado:
+            diferencias.append(f"condición nueva «{nombre}»: «{estado}» ≠ «{obtenido}»")
+    for nueva in nuevas.values():
+        diferencias.append(
+            f"condición nueva no esperada: «{nueva.get('nombre')}» ({nueva.get('estado')})"
+        )
     return diferencias
 
 
@@ -175,16 +219,53 @@ def _formato_esperado(esperado) -> str | None:
     lista o `"lineas": null` se caería todo y se perderían los casos leídos)."""
     if not isinstance(esperado, dict):
         return "esperado.json tiene que ser un objeto {…}"
-    tipos = {"lineas": list, "condiciones": dict, "avisos_contienen": list}
+    tipos = {
+        "lineas": list,
+        "condiciones": dict,
+        "otras_condiciones": dict,
+        "avisos_contienen": list,
+        "avisos_no_contienen": list,
+    }
     for campo, tipo in tipos.items():
         if campo in esperado and not isinstance(esperado[campo], tipo):
             forma = "una lista" if tipo is list else "un objeto"
             return f"en esperado.json, «{campo}» tiene que ser {forma}"
     if not all(isinstance(linea, dict) for linea in esperado.get("lineas", [])):
         return "en esperado.json, cada línea tiene que ser un objeto {…}"
-    if not all(isinstance(t, str) for t in esperado.get("avisos_contienen", [])):
-        return "en esperado.json, «avisos_contienen» tiene que ser una lista de textos"
+    for campo in ("avisos_contienen", "avisos_no_contienen"):
+        if not all(isinstance(t, str) and t.strip() for t in esperado.get(campo, [])):
+            return f"en esperado.json, «{campo}» tiene que ser una lista de textos"
+    for nombre, estado in esperado.get("otras_condiciones", {}).items():
+        if estado not in condiciones.ESTADOS or estado == condiciones.SIN_ESPECIFICAR:
+            # «No especificado» no se guarda nunca: se pide que no salga dejándola fuera.
+            validos = ", ".join(e for e in condiciones.ESTADOS if e != condiciones.SIN_ESPECIFICAR)
+            return f"en esperado.json, el estado de «{nombre}» tiene que ser uno de: {validos}"
     return None
+
+
+class _Tokens(logging.Handler):
+    """Recoge los tokens que `ia._registrar_uso` deja en el registro, sin tocar la integración."""
+
+    def __init__(self):
+        super().__init__(logging.INFO)
+        self.tokens: list[tuple[int, int]] = []
+
+    def emit(self, record: logging.LogRecord) -> None:
+        if record.msg.startswith("OpenAI ") and len(record.args or ()) >= 3:
+            self.tokens.append((int(record.args[1]), int(record.args[2])))
+
+
+def _leer_contando_tokens(config: Config, partes: list[dict]) -> tuple[dict, list]:
+    registro = logging.getLogger(ia.__name__)
+    nivel, recogedor = registro.level, _Tokens()
+    registro.addHandler(recogedor)
+    if not registro.isEnabledFor(logging.INFO):
+        registro.setLevel(logging.INFO)
+    try:
+        return ia.leer_oferta(config, partes), recogedor.tokens
+    finally:
+        registro.removeHandler(recogedor)
+        registro.setLevel(nivel)
 
 
 def probar_caso(config: Config, carpeta: Path) -> Resultado:
@@ -199,7 +280,7 @@ def probar_caso(config: Config, carpeta: Path) -> Resultado:
             resultado.error = "el caso no tiene archivos de la oferta"
             return resultado
         contenido, oferta = preparar_caso(carpeta)
-        respuesta = ia.leer_oferta(config, contenido.partes)
+        respuesta, resultado.tokens = _leer_contando_tokens(config, contenido.partes)
     except (OSError, ValueError, correos_entrada.CorreoNoValido, ia.ErrorIA) as error:
         resultado.error = f"{type(error).__name__}: {error}"
         return resultado

@@ -2,7 +2,7 @@
 // sesión pide la contraseña; con ella: estado del servidor, acciones sobre una necesidad, tareas
 // a mano y registros. El servidor comprueba la sesión en cada llamada.
 import { useCallback, useEffect, useState } from 'react'
-import { entrar, lanzarTarea, salir, verEstado, verRegistros, verSesion } from '../api/admin.js'
+import { borrarRegistro, entrar, lanzarTarea, salir, verEstado, verRegistros, verSesion } from '../api/admin.js'
 import AdminNecesidad from '../componentes/AdminNecesidad.jsx'
 import Campo, { claseBoton, claseBotonSecundario, claseEntrada } from '../componentes/Campo.jsx'
 import { ESTADOS } from '../estados.js'
@@ -186,6 +186,19 @@ function Registros({ alCaducarSesion }) {
     }
   }, [nivel, alCaducarSesion])
 
+  async function borrar(id) {
+    setError(null)
+    try {
+      await borrarRegistro(id)
+      setLista((actual) => actual.filter((r) => r.id !== id))
+    } catch (e) {
+      if (e.estado === 401) alCaducarSesion()
+      // Si otro ya lo había borrado, también se quita de la lista.
+      else if (e.estado === 404) setLista((actual) => actual.filter((r) => r.id !== id))
+      else setError(e.message)
+    }
+  }
+
   return (
     <div className="grid gap-3">
       <div className="w-64">
@@ -209,6 +222,15 @@ function Registros({ alCaducarSesion }) {
         <ul className="grid gap-2 text-sm">
           {lista.map((r) => (
             <li key={r.id} className="border-b border-slate-200 pb-2">
+              <button
+                type="button"
+                aria-label="Borrar este mensaje"
+                title="Borrar este mensaje"
+                className="float-right flex h-6 w-6 items-center justify-center rounded-full border border-red-300 leading-none text-red-700 hover:bg-red-50 focus-visible:outline-2 focus-visible:outline-red-700"
+                onClick={() => borrar(r.id)}
+              >
+                <span aria-hidden="true">−</span>
+              </button>
               <span className="text-slate-500 tabular-nums">{fechaHora(r.creado_en)}</span> · <span className="font-medium">{r.nivel}</span> ·{' '}
               <span className="text-slate-500">{r.origen}</span>
               <p className="whitespace-pre-line">{r.mensaje}</p>

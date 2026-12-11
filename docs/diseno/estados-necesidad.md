@@ -18,7 +18,8 @@ Diagrama: [estados de una necesidad](../diagramas/salidas/estados-necesidad.png)
 | Pendiente entrega | Registrar retraso (ingeniero) | Pendiente entrega | Guarda la nueva fecha y el motivo, y prepara de nuevo el recordatorio | Motivo y fecha posterior a la prevista |
 | Pendiente entrega | (automático) 7 días antes de la fecha prevista | Pendiente entrega | Envía el recordatorio al peticionario | Recordatorio no enviado para esa fecha |
 | Pendiente entrega | 7. Confirmar entrega (ingeniero) | **Entregado** | Guarda la fecha de entrega real y el comentario, y cierra el caso | Fecha real no futura |
-| Cualquiera salvo Entregado | Cancelar (ingeniero) | **Cancelada** | Guarda el motivo y cierra el caso conservando el histórico | Motivo obligatorio |
+| En evaluación | Repartir entre proveedores (ingeniero; [ADR 0017](../adr/0017-repartir-una-necesidad-entre-proveedores.md)) | **Repartida** | Crea una parte por proveedor (`AAAAMMDDNN-A`, `-B`…), en «En evaluación», con una copia revisada de su oferta solo con las partidas marcadas; cada parte se adjudica y sigue sola los pasos 4 a 7. «Repartida» es final y, con todas las partes cerradas, se ve como «Entregado y repartido» o «Cancelada y repartida» | Todas las ofertas vigentes revisadas; partidas enteras de al menos dos proveedores |
+| Cualquiera salvo Entregado y Repartida | Cancelar (ingeniero) | **Cancelada** | Guarda el motivo y cierra el caso conservando el histórico | Motivo obligatorio |
 
 Cada cambio de estado se registra en `CambioEstado`, con el peticionario y la fecha.
 

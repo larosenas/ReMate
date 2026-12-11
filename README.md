@@ -9,7 +9,7 @@ ReMate is a web application I built on my own during an internship, for the engi
 
 I took it from start to finish: requirements analysis, design, development, testing, deployment and documentation.
 
-**788** backend tests and **199** frontend tests · **92 %** backend coverage · **10** use cases · **16** architecture decision records
+**1057** backend tests and **297** frontend tests · **93 %** backend coverage · **10** use cases · **20** architecture decision records
 
 It replaces a process built on email, spreadsheets and memory with one guided, seven-step workflow. AI reads supplier quotes and drafts emails, but **the AI only suggests: the engineer reviews the data and chooses the supplier.**
 
@@ -22,7 +22,7 @@ Each purchase request (a *need*) goes through seven steps, and its status is vis
 1. **Need.** The engineer records what is needed, for which project and who requested it, and attaches drawings or photos. ReMate assigns a code (`YYYYMMDDNN`).
 2. **Request for quotes.** The engineer picks suppliers from the list. ReMate generates a ready-to-send email (`.eml`) with the suppliers in BCC and the attachments, to open and send from the usual mail client.
 3. **Quotes.** The supplier replies (`.eml` or Outlook `.msg`, with PDF, Word or Excel attachments) are uploaded. The AI extracts the offer number, prices, delivery time and payment terms, and the engineer reviews them. If something is missing, the AI drafts an email asking the supplier for it. ReMate then builds a comparison table: price before tax, delivery time, conditions and the supplier's past delays, with the best and worst values highlighted.
-4. **Award.** The engineer chooses a supplier. ReMate prepares the text and the line table for the purchase request in the ERP (SAP), and the email to the chosen supplier.
+4. **Award.** The engineer chooses a supplier. ReMate prepares the text and the line table for the purchase request in the ERP (SAP), and the email to the chosen supplier. When it pays to buy each part from a different supplier, the need can be split: the AI groups the lines of all the quotes by part, the engineer picks which line goes to each supplier, and each share follows the remaining steps on its own. Suppliers that were not chosen can get an email with the reason (price as a percentage, delivery in days), with no data from the chosen quote.
 5. **Order in the ERP.** The engineer confirms that the order exists in the ERP and sets the expected delivery date. The people to notify get an email.
 6. **Order to the supplier.** The engineer attaches the official purchase order, and ReMate generates the email to the supplier, linked to their offer number.
 7. **Delivery.** Delays are recorded with a reason. One week before the expected date, the requester gets an email reminder. When the parts arrive, the engineer confirms the delivery and can leave a comment about the supplier.
@@ -42,7 +42,9 @@ More screenshots in the [user manual](documentacion/manual-de-usuario.md) (in Sp
 ### Also included
 
 - Dashboard with search and filters by status, requester, supplier and date, plus the delay history of each supplier.
-- Supplier and requester lists, editable in the app or loaded from a CSV file.
+- Supplier and requester lists, editable in the app or loaded from a CSV file, and coloured tags to filter suppliers when requesting quotes.
+- Every email to suppliers can be drafted in Spanish or in English.
+- Quote files (emails, PDF, Word, Excel, images) can be previewed in the app without downloading them, and downloaded together as a ZIP to attach in the ERP.
 - Each quote keeps its own currency, with no conversions.
 - Files of closed needs expire after a set time, as does the application log, to keep the server small.
 - Admin mode protected by a password, for the person in charge of the application.
@@ -109,7 +111,7 @@ npm run build                     # production build in dist/
 
 The documentation is written in Spanish.
 
-- **Users:** [user manual](documentacion/manual-de-usuario.md).
+- **Users:** [user manual](documentacion/manual-de-usuario.md) and [changelog](documentacion/registro-de-cambios.md) for each version.
 - **Installation:** [step-by-step installation guide](documentacion/guia-de-instalacion.md) for Windows Server.
 - **Requirements:** [use cases CU-001 to CU-010](docs/casos-de-uso/).
 - **Design:** [architecture](docs/diseno/arquitectura.md), [REST API](docs/diseno/api.md), [domain model](docs/diseno/modelo-de-dominio.md), [data model](docs/diseno/modelo-de-datos.md), [need states](docs/diseno/estados-necesidad.md), [visual style guide](docs/diseno/guia-de-estilo.md) and [ORM comparison](docs/diseno/dafo-orm-python.md).

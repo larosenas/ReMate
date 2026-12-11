@@ -41,6 +41,7 @@
 - El aviso usa una plantilla fija, sin IA, con el asunto común de la necesidad. El enlace solo se incluye si está configurada la dirección de la aplicación (`APP_URL`).
 - Antes de enviar, la necesidad se bloquea y se vuelve a leer, para que dos envíos simultáneos no repitan el aviso.
 - La espera al servidor de correo tiene un tiempo máximo, para no bloquear la pantalla.
+- En una parte de un reparto ([ADR 0017](../adr/0017-repartir-una-necesidad-entre-proveedores.md)), el asunto del aviso y del recordatorio semanal lleva el código de la necesidad original, el mismo de sus demás correos, para que sigan en la misma conversación; el texto dice qué parte es (`…-A`).
 
 ## Criterios de aceptación
 

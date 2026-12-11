@@ -4,11 +4,12 @@ import { fireEvent, render, screen } from '@testing-library/react'
 import { MemoryRouter } from 'react-router'
 import { describe, expect, it } from 'vitest'
 import App from './App.jsx'
+import ElegirProveedores from './componentes/ElegirProveedores.jsx'
 import { problemasDeAccesibilidad } from './pruebas/accesibilidad.js'
 import { respuestaJson, simularFetch } from './pruebas/api.js'
 
 const ANA = { id: 1, nombre_completo: 'Ana Prueba' }
-const ACME = { id: 2, nombre: 'Acme', email: 'ventas@acme.test', activo: true }
+const ACME = { id: 2, nombre: 'Acme', email: 'ventas@acme.test', activo: true, etiquetas: [{ id: 1, nombre: 'Mecanizado', color: 'azul' }, { id: 2, nombre: 'Soldadura', color: 'naranja' }] }
 const NECESIDAD = {
   id: 7,
   codigo: '2026102301',
@@ -54,6 +55,7 @@ function simularApi() {
       ['GET', '/api/necesidades/7/ofertas', () => respuestaJson([])],
       ['GET', '/api/necesidades/7/comparativa', () => respuestaJson([])],
       ['GET', '/api/proveedores', () => respuestaJson([ACME])],
+      ['GET', '/api/etiquetas', () => respuestaJson([{ id: 1, nombre: 'Mecanizado', color: 'azul', proveedores: 1 }, { id: 2, nombre: 'Soldadura', color: 'naranja', proveedores: 1 }])],
       ['GET', '/api/proveedores?incluir_inactivos=true', () => respuestaJson([ACME])],
       ['GET', '/api/peticionarios', () => respuestaJson([{ ...ANA, email: 'ana@ejemplo.test', activo: true }])],
       [
@@ -107,6 +109,110 @@ describe('accesibilidad (axe-core)', () => {
     ['el histórico de retrasos', '/proveedores/2/retrasos', () => screen.findByText(/Acme/)],
   ])('%s no tiene problemas de accesibilidad', async (_, ruta, esperar) => {
     await pintar(ruta, esperar)
+    expect(await problemasDeAccesibilidad()).toEqual([])
+  })
+
+  it('una repartida cerrada, con «Cómo se repartió», no tiene problemas', async () => {
+    // ADR 0017: la tabla del reparto en la original.
+    const parte = (id, letra, estado, estado_texto) => ({
+      id,
+      codigo: `2026102301-${letra}`,
+      estado,
+      estado_texto,
+      proveedor: 'Acme',
+      proveedor_id: 2,
+      lineas: [{ descripcion: 'Rodamiento', cantidad: '2' }],
+      importe_sin_iva: '40.00',
+      moneda: 'EUR',
+      numero_pedido_sap: null,
+      fecha_entrega_prevista: '2026-12-14',
+      fecha_entrega_real: estado === 'entregado' ? '2026-12-12' : null,
+    })
+    const repartida = {
+      ...NECESIDAD,
+      id: 8,
+      estado: 'repartida',
+      estado_texto: 'Entregado y repartido',
+      reparto_cerrado: 'entregado',
+      proveedor_adjudicado: null,
+      numero_pedido_sap: null,
+      partes: [parte(10, 'A', 'entregado', 'Entregado'), parte(11, 'B', 'cancelada', 'Cancelada')],
+    }
+    simularFetch(
+      [
+        ['GET', '/api/salud', () => respuestaJson({ estado: 'ok', base_de_datos: 'ok' })],
+        ['GET', '/api/necesidades/8', () => respuestaJson(repartida)],
+        ['GET', '/api/necesidades/8/ofertas', () => respuestaJson([])],
+        ['GET', '/api/necesidades/8/comparativa', () => respuestaJson([])],
+      ],
+      (metodo, ruta) => respuestaJson({ mensaje: `no simulado: ${metodo} ${ruta}` }, 500),
+    )
+    render(
+      <MemoryRouter initialEntries={['/necesidades/8']}>
+        <App />
+      </MemoryRouter>,
+    )
+    expect(await screen.findByRole('region', { name: 'Cómo se repartió' })).toBeInTheDocument()
+    expect(await problemasDeAccesibilidad()).toEqual([])
+  })
+
+  it('editar después de pedir ofertas no tiene problemas', async () => {
+    // Cambiar la descripción y pedir oferta a más proveedores, con los paneles abiertos.
+    const cotizacion = {
+      ...NECESIDAD,
+      id: 9,
+      estado: 'en_cotizacion',
+      estado_texto: 'En cotización',
+      proveedor_adjudicado: null,
+      numero_pedido_sap: null,
+      fecha_entrega_prevista: null,
+      fecha_entrega_inicial: null,
+      solicitud_eml: { id: 40, nombre_archivo: 's.eml', tipo_mime: 'message/rfc822', tamano: 9 },
+      solicitudes_eml: [{ id: 40, nombre_archivo: 's.eml', tipo_mime: 'message/rfc822', tamano: 9 }],
+      cambios_datos: [{ que: 'adjuntos', detalle: 'plano v2.pdf', peticionario: ANA, cambiado_en: '2026-10-26T10:00:00+02:00' }],
+    }
+    simularFetch(
+      [
+        ['GET', '/api/salud', () => respuestaJson({ estado: 'ok', base_de_datos: 'ok' })],
+        ['GET', '/api/necesidades/9', () => respuestaJson(cotizacion)],
+        ['GET', '/api/necesidades/9/ofertas', () => respuestaJson([])],
+        ['GET', '/api/necesidades/9/comparativa', () => respuestaJson([])],
+        ['GET', '/api/proveedores', () => respuestaJson([ACME, { ...ACME, id: 3, nombre: 'Beta', etiquetas: [] }])],
+        ['GET', '/api/peticionarios', () => respuestaJson([{ ...ANA, email: 'ana@ejemplo.test', activo: true }])],
+      ],
+      (metodo, ruta) => respuestaJson({ mensaje: `no simulado: ${metodo} ${ruta}` }, 500),
+    )
+    render(
+      <MemoryRouter initialEntries={['/necesidades/9']}>
+        <App />
+      </MemoryRouter>,
+    )
+    fireEvent.click(await screen.findByRole('button', { name: 'Cambiar la descripción' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Pedir oferta a más proveedores' }))
+    await screen.findByRole('checkbox', { name: /Beta/ })
+    expect(await problemasDeAccesibilidad()).toEqual([])
+  })
+
+  it('el selector de color de una etiqueta no tiene problemas', async () => {
+    // Paleta como grupo de botones con aria-pressed, en «Proveedores y peticionarios».
+    await pintar('/listas', () => screen.findByRole('button', { name: 'Color de Mecanizado' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Color de Mecanizado' }))
+    expect(screen.getByRole('group', { name: 'Color de Mecanizado' })).toBeInTheDocument()
+    expect(await problemasDeAccesibilidad()).toEqual([])
+  })
+
+  it('elegir proveedores con el filtro de etiquetas no tiene problemas', async () => {
+    // Buscador, botones de etiquetas (aria-pressed) y lista de elegidos.
+    render(
+      <main>
+        <fieldset>
+          <legend>Proveedores</legend>
+          <ElegirProveedores proveedores={[ACME, { ...ACME, id: 3, nombre: 'Beta', etiquetas: [] }]} elegidos={[3]} onAlternar={() => {}} />
+        </fieldset>
+      </main>,
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Mecanizado' }))
+    expect(screen.getByRole('button', { name: 'Quitar filtros' })).toBeInTheDocument()
     expect(await problemasDeAccesibilidad()).toEqual([])
   })
 

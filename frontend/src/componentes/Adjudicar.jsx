@@ -8,6 +8,7 @@ import { llevarA } from '../desplazamiento.js'
 import { usePeticionarios } from '../usePeticionarios.js'
 import { MENSAJE_SIN_COPIAR, useCopiar } from '../portapapeles.js'
 import Campo, { claseEntrada, claseBoton, claseBotonSecundario } from './Campo.jsx'
+import CuerpoPorIdioma from './CuerpoPorIdioma.jsx'
 import TablaSap from './TablaSap.jsx'
 
 // Datos de la oferta que usa el borrador: si cambian (se corrige la oferta mientras se adjudica),
@@ -19,6 +20,10 @@ export default function Adjudicar({ necesidad, oferta, onCancelar, onAdjudicada 
   const [borrador, setBorrador] = useState(null)
   const [descripcion, setDescripcion] = useState('')
   const [cuerpo, setCuerpo] = useState('')
+  // Se ha editado el cuerpo en alguna de sus pestañas (español o inglés).
+  const [cuerpoEditado, setCuerpoEditado] = useState(false)
+  // Se prepara la otra pestaña de idioma del correo: no se adjudica ni se vuelve a preparar.
+  const [cargandoIdioma, setCargandoIdioma] = useState(false)
   const { peticionarios, peticionarioId, setPeticionarioId, errorPeticionarios } = usePeticionarios(
     necesidad.peticionario.id,
   )
@@ -47,6 +52,7 @@ export default function Adjudicar({ necesidad, oferta, onCancelar, onAdjudicada 
         setPreparadaCon(firma(oferta))
         setDescripcion(datos.descripcion_inversion)
         setCuerpo(datos.correo.cuerpo)
+        setCuerpoEditado(false)
       })
       .catch((e) => vigente && setErrores({ general: e.message }))
     return () => {
@@ -58,7 +64,7 @@ export default function Adjudicar({ necesidad, oferta, onCancelar, onAdjudicada 
 
   const ofertaCambiada = Boolean(borrador) && preparadaCon !== firma(oferta)
 
-  const editado = borrador && (descripcion !== borrador.descripcion_inversion || cuerpo !== borrador.correo.cuerpo)
+  const editado = borrador && (descripcion !== borrador.descripcion_inversion || cuerpoEditado)
 
   function volverAPreparar(confirmado = false) {
     if (editado && !confirmado) {
@@ -173,9 +179,21 @@ export default function Adjudicar({ necesidad, oferta, onCancelar, onAdjudicada 
               <span className="text-slate-600">Para:</span> {borrador.correo.para} · <span className="text-slate-600">Asunto:</span>{' '}
               {borrador.correo.asunto}
             </p>
-            <Campo etiqueta="Cuerpo del correo" error={errores.cuerpo_correo}>
-              {(props) => <textarea {...props} rows={12} className={`${claseEntrada} font-mono`} value={cuerpo} onChange={(e) => setCuerpo(e.target.value)} />}
-            </Campo>
+            {/* Pestaña «Inglés»: la IA redacta en inglés lo que se adjudica; lo de SAP sigue en
+                español. */}
+            <CuerpoPorIdioma
+              inicial={borrador.correo}
+              preparar={(idioma) => prepararAdjudicacion(necesidad.id, oferta.id, idioma).then((datos) => datos.correo)}
+              onCambio={(c) => {
+                setCuerpo(c.cuerpo)
+                setCuerpoEditado(c.editado)
+              }}
+              onCargando={setCargandoIdioma}
+              etiqueta="Cuerpo del correo"
+              error={errores.cuerpo_correo}
+              filas={12}
+              className="font-mono"
+            />
           </div>
           <div className="max-w-sm">
             <Campo etiqueta="Quién adjudica">
@@ -217,7 +235,7 @@ export default function Adjudicar({ necesidad, oferta, onCancelar, onAdjudicada 
         <button
           type="button"
           className={claseBoton}
-          disabled={!borrador || borrador.bloqueos.length > 0 || ofertaCambiada || enviando}
+          disabled={!borrador || borrador.bloqueos.length > 0 || ofertaCambiada || enviando || cargandoIdioma}
           onClick={confirmar}
         >
           {enviando ? 'Adjudicando…' : 'Confirmar la adjudicación'}
@@ -225,7 +243,7 @@ export default function Adjudicar({ necesidad, oferta, onCancelar, onAdjudicada 
         <button
           type="button"
           className={claseBotonSecundario}
-          disabled={enviando || (!borrador && !errores.general)}
+          disabled={enviando || cargandoIdioma || (!borrador && !errores.general)}
           onClick={() => volverAPreparar()}
         >
           Volver a preparar

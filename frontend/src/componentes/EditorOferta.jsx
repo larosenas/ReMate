@@ -3,8 +3,8 @@
 import { useEffect, useRef, useState } from 'react'
 import { corregirOferta } from '../api/ofertas.js'
 import { llevarA } from '../desplazamiento.js'
-import { aDecimal, importe, paraEditar } from '../formatos.js'
-import { ESTADOS_CONDICION } from '../condiciones.js'
+import { aDecimal, fechaCorta, importe, paraEditar } from '../formatos.js'
+import { ESTADOS_CONDICION, MAXIMO_OTRAS, problemaCondicionesNuevas } from '../condiciones.js'
 import Campo, { claseEntrada, claseBoton, claseBotonSecundario } from './Campo.jsx'
 import SelectorMoneda from './SelectorMoneda.jsx'
 
@@ -41,9 +41,16 @@ function inicial(oferta) {
     condiciones_pago: oferta.condiciones_pago ?? '',
     otros: oferta.otros ?? '',
     // Las nueve condiciones: { clave: { estado, texto } }.
-    condiciones: Object.fromEntries((oferta.condiciones ?? []).map((c) => [c.clave, { estado: c.estado, texto: c.texto ?? '' }])),
+    condiciones: Object.fromEntries(fijas(oferta).map((c) => [c.clave, { estado: c.estado, texto: c.texto ?? '' }])),
+    // Las nuevas que ha detectado la IA o se han añadido a mano (ADR 0020), con su nombre.
+    otras: otras(oferta).map((c) => ({ nombre: c.nombre, estado: c.estado, texto: c.texto ?? '' })),
   }
 }
+
+const fijas = (oferta) => (oferta.condiciones ?? []).filter((c) => c.fija !== false)
+const otras = (oferta) => (oferta.condiciones ?? []).filter((c) => c.fija === false)
+// Una nueva recién añadida ya dice algo: «Especificado» con su texto.
+const OTRA_VACIA = { nombre: '', estado: 'especificado', texto: '' }
 
 // Los mismos avisos que da el backend (datos que faltan o no cuadran), al momento mientras se
 // escribe. La fecha no falta si hay un plazo: al guardar, el backend la calcula con él.
@@ -94,6 +101,7 @@ export default function EditorOferta({ necesidadId, oferta, onGuardada, onCerrar
   // Cada intento de guardar con errores sube la pantalla hasta el primero.
   const [intentosConError, setIntentosConError] = useState(0)
   const raiz = useRef(null)
+  const botonAnadirOtra = useRef(null)
   useEffect(() => {
     if (!intentosConError) return
     const primero = raiz.current?.querySelector('[aria-invalid="true"], [role="alert"]')
@@ -104,6 +112,21 @@ export default function EditorOferta({ necesidadId, oferta, onGuardada, onCerrar
   const cambiar = (campo) => (e) => setDatos({ ...datos, [campo]: e.target.value })
   const cambiarCondicion = (clave, cambio) =>
     setDatos({ ...datos, condiciones: { ...datos.condiciones, [clave]: { ...datos.condiciones[clave], ...cambio } } })
+  // El campo de la condición nueva que hace falta corregir (con el mensaje de debajo).
+  const invalida = (i, campo) => errores.otrasFila?.fila === i && errores.otrasFila.campos.includes(campo)
+  // Al cambiar o quitar una condición nueva, su error se quita: con el índice de antes podía
+  // pasar a otra fila. Se vuelve a comprobar al guardar.
+  const cambiarOtras = (otras) => {
+    setDatos({ ...datos, otras })
+    setErrores((antes) => ({ ...antes, otras: undefined, otrasFila: undefined }))
+  }
+  const cambiarOtra = (i, cambio) => cambiarOtras(datos.otras.map((c, j) => (j === i ? { ...c, ...cambio } : c)))
+  // Tras quitar una, el foco va a «Añadir otra condición» después de pintar (con 20, el botón
+  // estaba desactivado al hacer clic y el foco se quedaba en otro «Quitar»).
+  const [enfocarAnadir, setEnfocarAnadir] = useState(0)
+  useEffect(() => {
+    if (enfocarAnadir) botonAnadirOtra.current?.focus()
+  }, [enfocarAnadir])
 
   function cambiarLinea(i, cambio) {
     setLineas(lineas.map((l, j) => (j === i ? { ...l, ...cambio } : l)))
@@ -113,9 +136,19 @@ export default function EditorOferta({ necesidadId, oferta, onGuardada, onCerrar
   function preparar() {
     const nuevosErrores = {}
     const cuerpo = { ...datos, fecha_entrega_estimada: datos.fecha_entrega_estimada || null }
-    cuerpo.condiciones = Object.fromEntries(
-      Object.entries(datos.condiciones).map(([clave, c]) => [clave, { estado: c.estado, texto: c.texto.trim() || null }]),
-    )
+    delete cuerpo.otras
+    // Las nuevas (ADR 0020): las que había se quitan y se mandan las de ahora con su nombre; el
+    // backend les pone la clave de su nombre, así que cambiar el nombre o quitarla funciona igual.
+    cuerpo.condiciones = Object.fromEntries([
+      ...Object.entries(datos.condiciones).map(([clave, c]) => [clave, { estado: c.estado, texto: c.texto.trim() || null }]),
+      ...otras(oferta).map((c) => [c.clave, { estado: 'no_especificado' }]),
+      ...datos.otras.map((c, i) => [`nueva-${i}`, { nombre: c.nombre.trim(), estado: c.estado, texto: c.texto.trim() || null }]),
+    ])
+    const problema = problemaCondicionesNuevas(datos.otras, fijas(oferta))
+    if (problema) {
+      nuevosErrores.otras = problema.mensaje
+      nuevosErrores.otrasFila = problema
+    }
     for (const campo of ['importe_sin_iva']) {
       // Importes con 2 decimales como mucho (como la API).
       const valor = aDecimal(datos[campo], 2)
@@ -151,7 +184,9 @@ export default function EditorOferta({ necesidadId, oferta, onGuardada, onCerrar
     } catch (error) {
       const campo = error.detalles?.campo
       const linea = errorDeLinea(error.detalles)
-      setErrores(linea ? { lineas: linea } : campo && campo !== 'lineas' ? { [campo]: error.message } : { general: error.message })
+      // Las condiciones que el servidor rechaza (ADR 0020) salen con las condiciones nuevas.
+      const errorCampo = campo === 'condiciones' ? { otras: error.message } : { [campo]: error.message }
+      setErrores(linea ? { lineas: linea } : campo && campo !== 'lineas' ? errorCampo : { general: error.message })
       setIntentosConError((n) => n + 1)
     } finally {
       setGuardando(false)
@@ -203,13 +238,13 @@ export default function EditorOferta({ necesidadId, oferta, onGuardada, onCerrar
         </p>
       )}
       <p className="-mt-2 text-xs text-slate-600">
-        Si dejas la fecha vacía y escribes un plazo como «4 semanas», la fecha se calcula desde el envío del correo para comparar; al hacer el pedido, el plazo se cuenta desde ese día. Lo mismo con el plazo de cada línea.
+        Sin fecha, un plazo («4 semanas») se cuenta desde el correo para comparar y desde el pedido al adjudicar. También en cada línea.
       </p>
-      {(oferta.condiciones ?? []).length > 0 && (
+      {fijas(oferta).length > 0 && (
         <fieldset>
           <legend className="mb-2 text-sm font-medium">Otras condiciones</legend>
           <div className="grid gap-2">
-            {oferta.condiciones.map(({ clave, nombre }) => (
+            {fijas(oferta).map(({ clave, nombre }) => (
               <div key={clave} className="grid gap-2 text-sm sm:grid-cols-[14rem_10rem_1fr] sm:items-center">
                 <span className="font-medium">{nombre}</span>
                 <select
@@ -233,10 +268,68 @@ export default function EditorOferta({ necesidadId, oferta, onGuardada, onCerrar
                 />
               </div>
             ))}
+            {datos.otras.map((c, i) => (
+              <div key={i} className="grid gap-2 text-sm sm:grid-cols-[14rem_10rem_1fr_auto] sm:items-center">
+                <input
+                  aria-label={`Nombre de la condición nueva ${i + 1}`}
+                  aria-invalid={invalida(i, 'nombre')}
+                  className={claseEntrada}
+                  maxLength={100}
+                  placeholder="Garantía, certificados…"
+                  value={c.nombre}
+                  onChange={(e) => cambiarOtra(i, { nombre: e.target.value })}
+                />
+                <select
+                  aria-label={`Estado de la condición nueva ${i + 1}`}
+                  aria-invalid={invalida(i, 'estado')}
+                  className={claseEntrada} value={c.estado} onChange={(e) => cambiarOtra(i, { estado: e.target.value })}>
+                  {ESTADOS_CONDICION.map(([valor, texto]) => (
+                    <option key={valor} value={valor}>
+                      {texto}
+                    </option>
+                  ))}
+                </select>
+                <input
+                  aria-label={`Qué dice la oferta: condición nueva ${i + 1}`}
+                  aria-invalid={invalida(i, 'texto')}
+                  className={claseEntrada}
+                  maxLength={500}
+                  value={c.texto}
+                  onChange={(e) => cambiarOtra(i, { texto: e.target.value })}
+                />
+                <button
+                  type="button"
+                  className="text-slate-700 hover:underline"
+                  aria-label={`Quitar la condición nueva ${i + 1}`}
+                  onClick={() => {
+                    cambiarOtras(datos.otras.filter((_, j) => j !== i))
+                    // La fila desaparece: el foco no se pierde.
+                    setEnfocarAnadir((n) => n + 1)
+                  }}
+                >
+                  Quitar
+                </button>
+              </div>
+            ))}
           </div>
+          <button
+            ref={botonAnadirOtra}
+            type="button"
+            className="mt-2 text-sm text-marca-acento hover:underline disabled:text-slate-500 disabled:no-underline"
+            disabled={datos.otras.length >= MAXIMO_OTRAS}
+            onClick={() => setDatos({ ...datos, otras: [...datos.otras, { ...OTRA_VACIA }] })}
+          >
+            Añadir otra condición
+          </button>
+          {datos.otras.length >= MAXIMO_OTRAS && <p className="text-xs text-slate-600">Como mucho {MAXIMO_OTRAS} condiciones nuevas.</p>}
+          {errores.otras && (
+            <p role="alert" className="mt-1 text-sm text-red-700">
+              {errores.otras}
+            </p>
+          )}
         </fieldset>
       )}
-      <Campo etiqueta="Información adicional (garantía…)">
+      <Campo etiqueta="Información adicional">
         {(props) => <textarea {...props} rows={2} className={claseEntrada} value={datos.otros} onChange={cambiar('otros')} />}
       </Campo>
 
@@ -270,7 +363,20 @@ export default function EditorOferta({ necesidadId, oferta, onGuardada, onCerrar
                   </div>
                 </td>
                 <td className="pr-2">
-                  <input aria-label={`Entrega de la línea ${i + 1}`} type="date" className={claseEntrada} value={linea.fecha_entrega} onChange={(e) => cambiarLinea(i, { fecha_entrega: e.target.value })} />
+                  <input
+                    aria-label={`Entrega de la línea ${i + 1}`}
+                    aria-describedby={!linea.fecha_entrega && datos.fecha_entrega_estimada ? `sin-fecha-${i}` : undefined}
+                    type="date"
+                    className={claseEntrada}
+                    value={linea.fecha_entrega}
+                    onChange={(e) => cambiarLinea(i, { fecha_entrega: e.target.value })}
+                  />
+                  {/* ADR 0017: sin fecha propia, la línea lleva la de la oferta (calculada, no se guarda). */}
+                  {!linea.fecha_entrega && datos.fecha_entrega_estimada && (
+                    <p id={`sin-fecha-${i}`} className="mt-1 text-xs text-slate-500">
+                      Sin fecha: la de la oferta ({fechaCorta(datos.fecha_entrega_estimada)})
+                    </p>
+                  )}
                   <input
                     aria-label={`Plazo de la línea ${i + 1}`}
                     placeholder="Plazo (opcional)"

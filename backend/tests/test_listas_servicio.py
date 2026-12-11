@@ -77,5 +77,22 @@ def test_actualizar_a_correo_existente(sesion):
         listas.actualizar(sesion, Peticionario, luis.id, email="ANA@empresa.example")
 
 
+def test_actualizar_a_un_correo_que_otro_guarda_a_la_vez(sesion, monkeypatch):
+    """Si otra persona guarda el mismo correo entre la comprobación y el
+    guardado, es un correo repetido, no «otra persona ha cambiado una etiqueta»."""
+    listas.crear(sesion, Peticionario, "Ana Pérez", "ana@empresa.example")
+    luis, _ = listas.crear(sesion, Peticionario, "Luis Prueba", "luis@empresa.example")
+    original = listas._buscar_por_email
+    llamadas = []
+
+    def sin_ver_el_primero(*args, **kwargs):
+        llamadas.append(1)
+        return None if len(llamadas) == 1 else original(*args, **kwargs)
+
+    monkeypatch.setattr(listas, "_buscar_por_email", sin_ver_el_primero)
+    with pytest.raises(CorreoDuplicado):
+        listas.actualizar(sesion, Peticionario, luis.id, email="ana@empresa.example")
+
+
 def test_actualizar_inexistente(sesion):
     assert listas.actualizar(sesion, Proveedor, 999999, nombre="X") is None

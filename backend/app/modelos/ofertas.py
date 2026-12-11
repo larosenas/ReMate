@@ -89,5 +89,9 @@ class LineaOferta(Base):
     # fecha: la fecha se cuenta desde el correo y, al adjudicar, desde el día del pedido
     # (CU-004).
     plazo_entrega_texto: Mapped[str | None] = mapped_column(String(200))
+    # Componente al que corresponde la línea, para comparar por pieza las líneas de ofertas
+    # distintas al repartir (ADR 0019): la propone la IA y la corrige el ingeniero. Las líneas de
+    # ofertas distintas con la misma pieza son el mismo componente. Sin pieza, sin agrupar.
+    pieza: Mapped[str | None] = mapped_column(String(200))
 
     oferta: Mapped[Oferta] = relationship(back_populates="lineas")

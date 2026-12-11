@@ -51,6 +51,8 @@ class EntradaDeshacer(BaseModel):
     # El estado en el que está ahora: si ya no coincide (otro «deshacer» a la vez o un
     # reintento), 409 y no se deshace un segundo paso.
     estado: str = Field(max_length=30)
+    # A quién pasa si se vuelve a abrir y su peticionario está dado de baja.
+    reasignar_a: Id | None = None
 
 
 class SalidaBorrado(BaseModel):
@@ -65,6 +67,10 @@ class EntradaCorreccion(BaseModel):
     fecha_entrega_real: date | None = None
     numero_pedido_sap: str | None = None
     comentario_entrega: str | None = None
+
+
+class RutaRegistro(BaseModel):
+    id: Id
 
 
 class RutaTarea(BaseModel):
@@ -174,6 +180,16 @@ def ver_registros(query: FiltroRegistros):
         ]
 
 
+@bp.delete("/registros/<int:id>", responses={204: None, **ERRORES})
+@admin_sesion.requiere_admin
+def borrar_registro(path: RutaRegistro):
+    """Borra un mensaje de la tabla `logs`. No se puede deshacer."""
+    with _sesion() as sesion:
+        if not admin.borrar_registro(sesion, path.id):
+            return respuesta_error(404, "no_encontrado", "El mensaje no existe.")
+    return current_app.response_class(status=204)
+
+
 @bp.post("/necesidades/<int:id>/borrado", responses={200: SalidaBorrado, **ERRORES})
 @admin_sesion.requiere_admin
 def borrar_necesidad(path: RutaNecesidad, body: EntradaBorrado):
@@ -196,7 +212,9 @@ def deshacer(path: RutaNecesidad, body: EntradaDeshacer):
     `estado`: el actual; si ya no lo es, 409 `estado_cambiado`."""
     with _sesion() as sesion:
         try:
-            necesidad = admin.deshacer(sesion, _raiz_archivos(), path.id, body.estado)
+            necesidad = admin.deshacer(
+                sesion, _raiz_archivos(), path.id, body.estado, body.reasignar_a
+            )
         except admin.EstadoCambiado as e:
             return respuesta_error(409, "estado_cambiado", str(e))
         if necesidad is None:

@@ -199,6 +199,26 @@ describe('PaginaNecesidad', () => {
     await vi.waitFor(() => expect(document.activeElement).toHaveTextContent('3. Ofertas'))
   })
 
+  it('con la pestaña «Inglés» la solicitud sale en inglés con los mismos adjuntos', async () => {
+    const ingles = { ...BORRADOR, idioma: 'en', cuerpo: 'Good morning,\n\nThe engineering department at Industrias Ficticias…', avisos: [] }
+    simularApi([
+      ['POST', '/api/necesidades/7/solicitud/borrador', () => respuestaJson({ ...BORRADOR, idioma: 'es' })],
+      ['POST', '/api/necesidades/7/solicitud/borrador?idioma=en', () => respuestaJson(ingles)],
+      ['POST', '/api/necesidades/7/solicitud', () => respuestaJson({ ...NECESIDAD, estado: 'en_cotizacion', estado_texto: 'En cotización' })],
+    ])
+    pintar()
+    fireEvent.click(await screen.findByRole('checkbox', { name: /Zeta/ }))
+    fireEvent.change(screen.getByLabelText('Motivo de pedir oferta a menos de 3 proveedores'), { target: { value: 'ser el fabricante.' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Preparar correo' }))
+    fireEvent.click(await screen.findByRole('tab', { name: 'Inglés' }))
+    expect(await screen.findByDisplayValue(/The engineering department/)).toBeInTheDocument()
+    expect(cuerpoDe('POST', '/api/necesidades/7/solicitud/borrador?idioma=en')).toEqual(
+      cuerpoDe('POST', '/api/necesidades/7/solicitud/borrador'),
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Generar solicitud' }))
+    await vi.waitFor(() => expect(cuerpoDe('POST', '/api/necesidades/7/solicitud')?.cuerpo).toBe(ingles.cuerpo))
+  })
+
   it('al entrar, la pantalla baja hasta el paso que toca', async () => {
     const bajar = vi.spyOn(Element.prototype, 'scrollIntoView')
     simularApi()
@@ -444,5 +464,181 @@ describe('PaginaNecesidad', () => {
     expect(screen.queryByRole('button', { name: 'Preparar correo' })).not.toBeInTheDocument()
     // El botón pulsado ya no existe: el foco va al título.
     await vi.waitFor(() => expect(screen.getByRole('heading', { level: 1 })).toHaveFocus())
+  })
+})
+
+describe('PaginaNecesidad con un reparto (ADR 0017)', () => {
+  const oferta = (id, nombre) => ({
+    id,
+    proveedor: { id, nombre },
+    numero_oferta: null,
+    importe_sin_iva: '10.00',
+    moneda: 'EUR',
+    fecha_entrega_estimada: '2026-12-01',
+    lineas: [],
+    condiciones_pago: null,
+  })
+  const SOLICITUD = { id: 12, nombre_archivo: 's.eml', tipo_mime: 'message/rfc822', tamano: 9 }
+
+  it('la repartida enlaza a sus partes y solo ofrece el correo de no selección a quien no tiene parte', async () => {
+    const repartida = {
+      ...NECESIDAD,
+      estado: 'repartida',
+      estado_texto: 'Repartida',
+      solicitud_eml: SOLICITUD,
+      partes: [
+        { id: 8, codigo: '2026102301-A', estado: 'en_evaluacion', estado_texto: 'En evaluación', proveedor: 'FICMEC', proveedor_id: 1 },
+        { id: 9, codigo: '2026102301-B', estado: 'pendiente_entrega', estado_texto: 'Pendiente entrega', proveedor: 'Acme', proveedor_id: 2 },
+      ],
+    }
+    simularApi([
+      ['GET', '/api/necesidades/7', () => respuestaJson(repartida)],
+      ['GET', '/api/necesidades/7/ofertas', () => respuestaJson([oferta(1, 'FICMEC'), oferta(2, 'Acme'), oferta(3, 'Zeta')])],
+    ])
+    pintar()
+    expect(await screen.findByRole('link', { name: '2026102301-A' })).toHaveAttribute('href', '/necesidades/8')
+    const reparto = screen.getByRole('region', { name: 'Cómo se repartió' })
+    expect(within(reparto).getByText('Pendiente entrega')).toBeInTheDocument()
+    expect(within(reparto).getByText(/Cada parte sigue por su cuenta/)).toBeInTheDocument()
+    expect(screen.getByText('Repartida entre varios proveedores: sigue en sus partes')).toBeInTheDocument()
+    const zeta = (await screen.findByText('Zeta')).closest('tr')
+    expect(within(zeta).getByRole('button', { name: 'Correo de no selección' })).toBeInTheDocument()
+    // La fila de Acme en las ofertas (la primera es la de su parte, en «Cómo se repartió»).
+    const acme = screen.getAllByText('Acme', { selector: 'td' }).at(-1).closest('tr')
+    expect(within(acme).getByText('Con parte')).toBeInTheDocument()
+    expect(within(acme).queryByRole('button')).not.toBeInTheDocument()
+  })
+
+  it('con todas las partes cerradas, la original cuenta cómo se repartió y se ve entregada', async () => {
+    // Al cerrarse, todo queda en la original, «Entregado y repartido».
+    const parte = (id, letra, proveedor, extra) => ({
+      id,
+      codigo: `2026102301-${letra}`,
+      proveedor,
+      proveedor_id: id,
+      moneda: 'EUR',
+      numero_pedido_sap: null,
+      fecha_entrega_prevista: null,
+      fecha_entrega_real: null,
+      ...extra,
+    })
+    const cerrada = {
+      ...NECESIDAD,
+      estado: 'repartida',
+      estado_texto: 'Entregado y repartido',
+      reparto_cerrado: 'entregado',
+      solicitud_eml: SOLICITUD,
+      partes: [
+        parte(8, 'A', 'FICMEC', {
+          estado: 'entregado',
+          estado_texto: 'Entregado',
+          lineas: [{ descripcion: 'Rodamiento 6205-2RS', cantidad: '2' }, { descripcion: 'Junta tórica', cantidad: '4' }],
+          importe_sin_iva: '96.00',
+          numero_pedido_sap: '4500012345',
+          fecha_entrega_prevista: '2026-12-14',
+          fecha_entrega_real: '2026-12-12',
+        }),
+        parte(9, 'B', 'Acme', {
+          estado: 'entregado',
+          estado_texto: 'Entregado',
+          lineas: [{ descripcion: 'Eje mecanizado', cantidad: '1' }],
+          importe_sin_iva: '70.00',
+          fecha_entrega_real: '2026-12-28',
+        }),
+      ],
+    }
+    simularApi([
+      ['GET', '/api/necesidades/7', () => respuestaJson(cerrada)],
+      ['GET', '/api/necesidades/7/ofertas', () => respuestaJson([oferta(1, 'FICMEC'), oferta(2, 'Acme')])],
+    ])
+    pintar()
+    const reparto = await screen.findByRole('region', { name: 'Cómo se repartió' })
+    expect(within(reparto).getByText(/Todas las partes están cerradas/)).toBeInTheDocument()
+    const ficmec = within(reparto).getByRole('link', { name: '2026102301-A' }).closest('tr')
+    expect(within(ficmec).getByText('2 × Rodamiento 6205-2RS')).toBeInTheDocument()
+    expect(within(ficmec).getByText('4500012345')).toBeInTheDocument()
+    expect(within(ficmec).getByText('Entregado el 12.12.2026')).toBeInTheDocument()
+    expect(within(reparto).getByText('166,00 €')).toBeInTheDocument()
+    expect(screen.getAllByText('Entregado y repartido')[0]).toBeInTheDocument()
+    expect(screen.getByText('Proceso terminado: pedido entregado')).toBeInTheDocument()
+  })
+
+  it('una parte enlaza a su original y no deja subir ni releer ofertas', async () => {
+    const parte = {
+      ...NECESIDAD,
+      id: 7,
+      codigo: '2026102301-A',
+      estado: 'en_evaluacion',
+      estado_texto: 'En evaluación',
+      adjuntos: [],
+      solicitud_eml: null,
+      origen: { id: 5, codigo: '2026102301', estado: 'repartida', estado_texto: 'Repartida' },
+    }
+    simularApi([
+      ['GET', '/api/necesidades/7', () => respuestaJson(parte)],
+      ['GET', '/api/necesidades/7/ofertas', () => respuestaJson([{ ...oferta(1, 'FICMEC'), revisada: true, estado_oferta: 'vigente', archivos: [], avisos: [] }])],
+      ['GET', '/api/necesidades/7/comparativa', () => respuestaJson([])],
+    ])
+    pintar()
+    expect(await screen.findByRole('link', { name: '2026102301' })).toHaveAttribute('href', '/necesidades/5')
+    expect(await screen.findByRole('button', { name: 'Revisar la oferta de FICMEC' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Añadir oferta' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Reanalizar con IA/ })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Borrar la oferta/ })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Repartir entre proveedores' })).not.toBeInTheDocument()
+  })
+})
+
+describe('Editar después de pedir ofertas', () => {
+  const COTIZACION = {
+    ...NECESIDAD,
+    estado: 'en_cotizacion',
+    estado_texto: 'En cotización',
+    proveedores_solicitados: [PROVEEDORES[0]],
+    solicitud_eml: { id: 31, nombre_archivo: '2026102301 solicitud de oferta (2).eml', tipo_mime: 'message/rfc822', tamano: 9 },
+    solicitudes_eml: [
+      { id: 30, nombre_archivo: '2026102301 solicitud de oferta.eml', tipo_mime: 'message/rfc822', tamano: 9 },
+      { id: 31, nombre_archivo: '2026102301 solicitud de oferta (2).eml', tipo_mime: 'message/rfc822', tamano: 9 },
+    ],
+    cambios_datos: [
+      { que: 'descripcion', detalle: null, peticionario: ANA, cambiado_en: '2026-10-24T10:00:00+02:00' },
+      { que: 'adjuntos', detalle: 'plano v2.pdf', peticionario: ANA, cambiado_en: '2026-10-24T11:00:00+02:00' },
+      { que: 'proveedores', detalle: 'Zeta', peticionario: ANA, cambiado_en: '2026-10-24T12:00:00+02:00' },
+    ],
+  }
+  const ofertas = [
+    ['GET', '/api/necesidades/7/ofertas', () => respuestaJson([])],
+    ['GET', '/api/necesidades/7/comparativa', () => respuestaJson([])],
+  ]
+
+  it('el historial cuenta los cambios y se ven todas las peticiones', async () => {
+    simularApi([['GET', '/api/necesidades/7', () => respuestaJson(COTIZACION)], ...ofertas])
+    pintar()
+    const historial = await screen.findByRole('region', { name: 'Historial' })
+    expect(within(historial).getByText('Descripción cambiada')).toBeInTheDocument()
+    expect(within(historial).getByText('Adjuntos añadidos: plano v2.pdf')).toBeInTheDocument()
+    expect(within(historial).getByText('Más proveedores: Zeta')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: '2026102301 solicitud de oferta.eml' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Cambiar la descripción' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Pedir oferta a más proveedores' })).toBeInTheDocument()
+  })
+
+  it('con varias peticiones no ofrece un solo .eml como si fuera para todos', async () => {
+    simularApi([['GET', '/api/necesidades/7', () => respuestaJson(COTIZACION)], ...ofertas])
+    pintar()
+    const seccion = (await screen.findByText('2. Solicitud de ofertas')).closest('details')
+    expect(seccion).toHaveTextContent(`Proveedores consultados: ${PROVEEDORES[0].nombre}.`)
+    expect(seccion).not.toHaveTextContent('Proveedores en copia oculta')
+    expect(within(seccion).queryByRole('link', { name: 'Descargar el .eml' })).not.toBeInTheDocument()
+    expect(within(seccion).getAllByRole('link', { name: /solicitud de oferta/ })).toHaveLength(2)
+  })
+
+  it('en una parte de un reparto no se edita (se hace en la original)', async () => {
+    const parte = { ...COTIZACION, estado: 'en_evaluacion', estado_texto: 'En evaluación', origen: { id: 5, codigo: '2026102301' } }
+    simularApi([['GET', '/api/necesidades/7', () => respuestaJson(parte)], ...ofertas])
+    pintar()
+    await screen.findByRole('region', { name: 'Historial' })
+    expect(screen.queryByRole('button', { name: 'Cambiar la descripción' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Pedir oferta a más proveedores' })).not.toBeInTheDocument()
   })
 })

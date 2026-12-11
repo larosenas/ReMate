@@ -1,5 +1,5 @@
 // CU-007 — Llamadas a la API del pedido SAP: propuesta, borrador del correo y envío.
-import { enviarJson, pedirJson } from './cliente.js'
+import { conIdioma, enviarJson, pedirJson } from './cliente.js'
 
 const base = (id) => `/api/necesidades/${id}/pedido-sap`
 
@@ -8,8 +8,8 @@ export function obtenerPropuestaPedido(id) {
   return pedirJson(`${base(id)}/propuesta`)
 }
 
-export function prepararCorreoPedido(id, { numeroOferta, numeroPedido }) {
-  return enviarJson(`${base(id)}/borrador`, 'POST', { numero_oferta: numeroOferta, numero_pedido: numeroPedido || null })
+export function prepararCorreoPedido(id, { numeroOferta, numeroPedido, idioma }) {
+  return enviarJson(conIdioma(`${base(id)}/borrador`, idioma), 'POST', { numero_oferta: numeroOferta, numero_pedido: numeroPedido || null })
 }
 
 // Guarda el pedido, genera el .eml y pasa a «Pendiente entrega».
